@@ -156,15 +156,49 @@ def test_oversubtraction_onset_interpolates_threshold_crossing() -> None:
     thr = 3.0 * positivity_null_expectation()
     taus = np.array([1.0, 2.0, 3.0, 4.0])
     f_r = np.array([0.1, 0.2, thr - 0.5, thr + 0.5])  # crosses mid-way 3 -> 4
-    assert oversubtraction_onset(taus, f_r) == pytest.approx(3.5)
+    assert oversubtraction_onset(taus, f_r, method="threshold") == pytest.approx(
+        3.5
+    )
 
 
 def test_oversubtraction_onset_nan_when_edge_not_bracketed() -> None:
     from tauclean.fom import oversubtraction_onset
 
     taus = np.array([1.0, 2.0, 3.0])
-    assert np.isnan(oversubtraction_onset(taus, np.array([0.1, 0.1, 0.1])))
-    assert np.isnan(oversubtraction_onset(taus, np.array([9.0, 9.0, 9.0])))
+    flat = np.array([0.1, 0.1, 0.1])
+    high = np.array([9.0, 9.0, 9.0])
+    for method in ("knee", "threshold"):
+        assert np.isnan(oversubtraction_onset(taus, flat, method=method))
+    assert np.isnan(oversubtraction_onset(taus, high, method="threshold"))
+
+
+def test_oversubtraction_onset_rejects_unknown_method() -> None:
+    from tauclean.fom import oversubtraction_onset
+
+    with pytest.raises(ValueError):
+        oversubtraction_onset(np.arange(5.0), np.ones(5), method="nope")
+
+
+@pytest.mark.parametrize("drift", [0.0, 0.08])
+def test_knee_onset_finds_edge_despite_pre_edge_drift(drift: float) -> None:
+    """f_r that drifts up before the edge still has its knee located at the
+    edge, where a fixed threshold would fire early."""
+    from tauclean.fom import oversubtraction_onset, positivity_null_expectation
+
+    mu = positivity_null_expectation()
+    taus = np.linspace(0.5, 15.0, 59)
+    edge = 10.0
+    ln_f = np.log(2.0 * mu) + drift * np.maximum(taus, 0) + np.where(
+        taus > edge, 0.9 * (taus - edge), 0.0
+    )
+    f_r = np.exp(ln_f)
+    assert f_r.max() > 3 * mu
+    knee = oversubtraction_onset(taus, f_r)
+    assert knee == pytest.approx(edge, abs=0.6)
+    if drift > 0:
+        # the threshold method crosses early on the drifting curve
+        thr = oversubtraction_onset(taus, f_r, method="threshold")
+        assert thr < edge - 1.0
 
 
 def _fake_results(f_r_values, taus):
@@ -185,12 +219,9 @@ def _fake_results(f_r_values, taus):
 
 
 def test_estimate_best_tau_uses_onset_and_weights() -> None:
-    from tauclean.fom import positivity_null_expectation
-
     analyzer = TauSearchAnalyzer()
     taus = np.linspace(1.0, 10.0, 10)
-    thr = 3.0 * positivity_null_expectation()
-    f_r = np.where(taus < 5.5, 0.1, thr + 5.0)  # step between 5 and 6
+    f_r = 0.1 * np.exp(1.2 * np.maximum(0.0, taus - 5.0))  # edge at tau=5
     results = _fake_results(f_r, taus)
 
     onset_only = analyzer.estimate_best_tau(
@@ -198,7 +229,7 @@ def test_estimate_best_tau_uses_onset_and_weights() -> None:
         fom_weights={"onset": 1.0, "r_phi": 0.0},
         fractional_error_floor=0.0,
     )
-    assert 5.0 < onset_only.best_tau < 6.0
+    assert 4.0 < onset_only.best_tau < 6.0
     # single estimate: error is just the grid step
     assert onset_only.uncertainty == pytest.approx(1.0)
 

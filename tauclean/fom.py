@@ -185,6 +185,10 @@ def find_fom_tau_peaks(
 #: to define the over-subtraction onset.
 ONSET_K = 3.0
 
+#: Level (in units of the white-noise expectation of ``f_r``) above which the
+#: knee fit treats ``f_r`` as saturated and ignores larger trial taus.
+ONSET_KTOP = 30.0
+
 #: Nominal weights for combining the per-FOM tau estimates (each in [0, 1]).
 #: ``onset`` (over-subtraction onset of ``f_r``) and ``r_phi`` (fraction of
 #: residual points consistent with the off-pulse noise) were the most accurate
@@ -193,7 +197,7 @@ ONSET_K = 3.0
 #: ``notebooks/oversubtraction_onset.ipynb``.
 DEFAULT_FOM_WEIGHTS = {
     "onset": 1.0,
-    "r_phi": 0.5,
+    "r_phi": 0.25,
     "f_r": 0.0,
     "gamma": 0.0,
     "f_c": 0.0,
@@ -211,7 +215,7 @@ LEGACY_FOM_WEIGHTS = {
 }
 
 #: Default fractional systematic floor added to the nominal uncertainty.
-DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.10
+DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.05
 
 
 def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
@@ -225,27 +229,7 @@ def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
     return float(m * (x * norm.pdf(x) + norm.sf(x)))
 
 
-def oversubtraction_onset(
-    taus: np.ndarray,
-    f_r: np.ndarray,
-    k: float = ONSET_K,
-    x: float = 1.5,
-    m: float = 1.0,
-    logger: logging.Logger | None = None,
-) -> float:
-    """Estimate tau as the point where CLEAN starts to over-subtract.
-
-    Returns the (linearly interpolated) trial tau at which ``f_r`` first rises
-    above ``k`` times its white-noise expectation
-    (:func:`positivity_null_expectation`), scanning from small to large tau.
-    Returns NaN if ``f_r`` never exceeds the threshold (the search does not
-    extend past the true tau) or already exceeds it at the smallest trial tau
-    (the search starts above the true tau).
-    """
-    log = logger or logging.getLogger(__name__)
-    taus = np.asarray(taus, dtype=float)
-    f_r = np.asarray(f_r, dtype=float)
-    threshold = k * positivity_null_expectation(x, m)
+def _threshold_onset(taus, f_r, threshold, log):
     above = np.flatnonzero(f_r > threshold)  # NaN compares False
     if above.size == 0:
         log.warning(
@@ -265,6 +249,96 @@ def oversubtraction_onset(
     f0, f1 = f_r[i - 1], f_r[i]
     return float(
         taus[i - 1] + (threshold - f0) / (f1 - f0) * (taus[i] - taus[i - 1])
+    )
+
+
+def _knee_onset(
+    taus, f_r, floor, ktop, subdivisions, min_points, log
+) -> float:
+    n = len(f_r)
+    top = np.flatnonzero(f_r > ktop)
+    n = min(int(top[0]) + 2, n) if top.size else n
+    if n < 2 * min_points + 1:
+        log.warning(
+            "Too few trial taus below the saturation level of f_r to locate "
+            "the over-subtraction knee."
+        )
+        return float("nan")
+    t = taus[:n]
+    y = np.log(np.maximum(f_r[:n], floor))
+    knots = np.concatenate(
+        [
+            np.linspace(t[i], t[i + 1], subdivisions, endpoint=False)
+            for i in range(min_points - 1, n - min_points)
+        ]
+    )
+    best_sse, best_knot = np.inf, float("nan")
+    for knot in knots:
+        design = np.column_stack([np.ones(n), t, np.maximum(0.0, t - knot)])
+        coef = np.linalg.lstsq(design, y, rcond=None)[0]
+        if coef[2] <= 0:  # the rise must steepen after the knot
+            continue
+        sse = float(np.sum((design @ coef - y) ** 2))
+        if sse < best_sse:
+            best_sse, best_knot = sse, float(knot)
+    if not np.isfinite(best_knot):
+        log.warning("No steepening of f_r found; no over-subtraction knee.")
+    return best_knot
+
+
+def oversubtraction_onset(
+    taus: np.ndarray,
+    f_r: np.ndarray,
+    k: float = ONSET_K,
+    x: float = 1.5,
+    m: float = 1.0,
+    method: str = "knee",
+    ktop: float = ONSET_KTOP,
+    subdivisions: int = 10,
+    min_points: int = 3,
+    logger: logging.Logger | None = None,
+) -> float:
+    """Estimate tau as the point where CLEAN starts to over-subtract.
+
+    Below the true tau ``f_r`` sits near its white-noise expectation
+    (:func:`positivity_null_expectation`, ``mu``); above it, CLEAN leaves
+    negative holes and ``f_r`` climbs steeply. Two ways of locating that edge:
+
+    ``method="knee"`` (default)
+        Fit ``ln f_r`` against tau with a continuous two-segment piecewise
+        linear model and return the knot (the point where the curve steepens).
+        The fit uses trial taus up to the first where ``f_r > ktop * mu`` (the
+        curve flattens at saturation), the floor of the logarithm is
+        ``0.05 * mu``, and the knot is searched on a grid of ``subdivisions``
+        points per trial interval. Unlike a fixed threshold it still finds the
+        edge when ``f_r`` drifts upward before the true tau, which happens at
+        large N (low per-bin S/N) and long tau.
+    ``method="threshold"``
+        The first (interpolated) tau at which ``f_r > k * mu``. Simple, but
+        biased high at small tau and low at large N, long tau.
+
+    Both require ``f_r`` to exceed ``k * mu`` somewhere on the grid, i.e. the
+    search must extend past the true tau; otherwise NaN is returned (the
+    ``threshold`` method also returns NaN if ``f_r`` already exceeds the
+    threshold at the smallest trial tau).
+    """
+    log = logger or logging.getLogger(__name__)
+    if method not in ("knee", "threshold"):
+        raise ValueError(f"Unknown onset method {method!r}")
+    taus = np.asarray(taus, dtype=float)
+    f_r = np.asarray(f_r, dtype=float)
+    mu = positivity_null_expectation(x, m)
+    if method == "threshold":
+        return _threshold_onset(taus, f_r, k * mu, log)
+    if not np.any(f_r > k * mu):
+        log.warning(
+            "f_r never exceeds the over-subtraction threshold (%.3g); the "
+            "search may not extend above the true tau.",
+            k * mu,
+        )
+        return float("nan")
+    return _knee_onset(
+        taus, f_r, 0.05 * mu, ktop * mu, subdivisions, min_points, log
     )
 
 
@@ -425,6 +499,7 @@ class TauSearchAnalyzer:
         smoothing_window_size: int | None = None,
         fom_weights: dict | None = None,
         onset_k: float = ONSET_K,
+        onset_method: str = "knee",
         fractional_error_floor: float = DEFAULT_FRACTIONAL_ERROR_FLOOR,
     ) -> TauEstimate:
         """Weighted-mean best tau from several per-FOM estimates.
@@ -440,7 +515,7 @@ class TauSearchAnalyzer:
         The uncertainty is the weighted standard deviation of the individual
         estimates, the trial-grid step and ``fractional_error_floor`` times the
         best tau, added in quadrature. The floor represents the systematic
-        offset of the onset estimator seen in simulation (about 5-15%); set it
+        offset of the onset estimator seen in simulation (a few per cent); set it
         to 0 to recover the pure disagreement-plus-grid-step error.
         """
         taus, fom_series = self.build_series(results)
@@ -500,7 +575,11 @@ class TauSearchAnalyzer:
         if weights_by_name["onset"] > 0:
             f_r = next(s.values for s in fom_series if s.name == "f_r")
             onset = oversubtraction_onset(
-                taus, f_r, k=onset_k, logger=self.logger
+                taus,
+                f_r,
+                k=onset_k,
+                method=onset_method,
+                logger=self.logger,
             )
             if np.isfinite(onset):
                 used_names.append("onset")
