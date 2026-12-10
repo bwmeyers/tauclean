@@ -47,6 +47,9 @@ class SimConfig:
     # Wrap the PBF around the pulse period (tauclean's default), both when
     # simulating and when CLEAN builds its trial kernels.
     periodic_kernel: bool = True
+    # CLEAN iteration limit (tauclean's default is 1000; it can truncate the
+    # cleaning at high S/N, which matters for the over-subtraction edge).
+    iter_limit: int = 1000
     sigma_ms: float = 2.0  # intrinsic Gaussian std. dev.
     kernel: str = "thin"
     snr_ref: float = 100.0  # peak S/N of the profile when folded at n_ref bins
@@ -160,6 +163,7 @@ def search(profile, taus, cfg: SimConfig, pool=None, return_results=False):
         inst_resp_func=resp,
         rest_func=rest,
         logger=_QUIET,
+        iter_limit=cfg.iter_limit,
     )
     jobs = [(profile, t, kw) for t in taus]
     results = pool.map(_clean_one, jobs) if pool else [
@@ -226,12 +230,14 @@ F_R_WHITE = 1.5 * 0.129518 + 0.066807  # ~0.261
 ONSET_K = 3.0  # chosen a priori (not tuned): "clearly above the noise floor"
 
 
-def oversubtraction_onset(taus, f_r, k: float = ONSET_K) -> float:
+def oversubtraction_onset(
+    taus, f_r, k: float = ONSET_K, expected: float = F_R_WHITE
+) -> float:
     """Exploratory estimator: the tau at which the positivity FOM f_r first
     rises above ``k`` x its white-noise expectation, i.e. where CLEAN starts to
     leave negative holes in the residual (over-subtraction). Linear
     interpolation between grid points. NaN if it never does."""
-    thr = k * F_R_WHITE
+    thr = k * expected
     f_r = np.asarray(f_r, float)
     above = np.where(f_r > thr)[0]
     if len(above) == 0 or above[0] == 0:
@@ -277,7 +283,8 @@ def search_detailed(profile, taus, cfg: SimConfig):
     resp, rest = response_funcs(profile, cfg.period)
     kw = dict(period=cfg.period,
               kernel=get_kernel(cfg.kernel, periodic=cfg.periodic_kernel),
-              inst_resp_func=resp, rest_func=rest, logger=_QUIET)
+              inst_resp_func=resp, rest_func=rest, logger=_QUIET,
+              iter_limit=cfg.iter_limit)
     results = [_clean_one((profile, t, kw)) for t in taus]
     results = sorted((r for r in results if r is not None), key=lambda r: r.tau)
     return estimates_from_results(results), results
@@ -299,3 +306,41 @@ def run_trials_detailed(cfg, nbins_list, taus_true, n_real, ncpus=None,
             for n in nbins_list for t in taus_true for i in range(n_real)]
     with mp.Pool(ncpus) as pool:
         return np.array(pool.map(_trial_detailed, jobs, chunksize=1))
+
+
+# ---------------------------------------------------------------------------
+# f_r curves (for exploring the over-subtraction onset metric)
+# ---------------------------------------------------------------------------
+def _trial_fr(args):
+    """One trial: positivity f_r(tau) for several values of the threshold
+    parameter x, plus simple residual statistics at each trial tau."""
+    from tauclean.fom import FigureOfMeritEvaluator
+
+    cfg, nbins, tau_true, seed, grid, xs = args
+    rng = np.random.default_rng(seed)
+    _, prof, _ = make_profile(cfg, tau_true, nbins, rng)
+    taus = tau_grid(tau_true) if grid is None else grid
+    resp, rest = response_funcs(prof, cfg.period)
+    kw = dict(period=cfg.period,
+              kernel=get_kernel(cfg.kernel, periodic=cfg.periodic_kernel),
+              inst_resp_func=resp, rest_func=rest, logger=_QUIET,
+              iter_limit=cfg.iter_limit)
+    results = [_clean_one((prof, t, kw)) for t in taus]
+    results = sorted((r for r in results if r is not None), key=lambda r: r.tau)
+    ev = FigureOfMeritEvaluator(logger=_QUIET)
+    fr = np.array([[ev.positivity(r.profile, r.off_rms, m=1.0, x=x) for x in xs]
+                   for r in results]).reshape(len(results), len(xs))
+    # fraction of ALL bins below -1.5 sigma_off, and mean residual / sigma_off
+    st = np.array([[np.mean(r.profile < -1.5 * r.off_rms),
+                    np.mean(r.profile) / r.off_rms,
+                    r.niter] for r in results]).reshape(len(results), 3)
+    return nbins, tau_true, seed, np.array([r.tau for r in results]), fr, st
+
+
+def run_fr_curves(cfg, nbins_list, taus_true, n_real, xs=(1.0, 1.5, 2.0),
+                  ncpus=None, seed0=1000, grid=None):
+    """List of (nbins, tau_true, seed, taus, fr[n_tau, len(xs)], stats[n_tau, 3: neg-frac, mean/sigma, niter])."""
+    jobs = [(cfg, n, t, seed0 + i, grid, tuple(xs))
+            for n in nbins_list for t in taus_true for i in range(n_real)]
+    with mp.Pool(ncpus) as pool:
+        return pool.map(_trial_fr, jobs, chunksize=1)
