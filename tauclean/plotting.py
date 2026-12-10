@@ -5,7 +5,13 @@ import numpy as np
 
 from .circular import bin_grid
 from .cleaner import CleanResult
-from .fom import TauSearchAnalyzer, find_fom_tau_peaks
+from .fom import (
+    ONSET_K,
+    TauSearchAnalyzer,
+    find_fom_tau_peaks,
+    oversubtraction_onset,
+    positivity_null_expectation,
+)
 from .kernels import get_kernel
 from .response import ResponseComponent
 
@@ -151,6 +157,30 @@ def plot_figures_of_merit(
             label="this FOM's best tau",
             zorder=0.4,
         )
+
+        if fom["name"] == "f_r":
+            # Over-subtraction onset: where f_r first exceeds k x its
+            # white-noise expectation.
+            threshold = ONSET_K * positivity_null_expectation()
+            ax.set_yscale("log")
+            ax.axhline(
+                threshold,
+                color="C2",
+                ls="--",
+                lw=1,
+                label=rf"onset threshold ({ONSET_K:g}$\times$ noise expectation)",
+            )
+            onset_tau = oversubtraction_onset(
+                taus, fom["values"], logger=logger
+            )
+            if np.isfinite(onset_tau):
+                ax.axvline(
+                    onset_tau,
+                    color="C2",
+                    ls="-.",
+                    label=f"onset tau = {onset_tau:.3g}",
+                    zorder=0.4,
+                )
 
         if fom["ylims"] != None:
             ax.set_ylim(fom["ylims"])

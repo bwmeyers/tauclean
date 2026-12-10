@@ -135,3 +135,82 @@ def test_skewness_matches_linear_value_away_from_edges(
     assert evaluator.skewness(comps, pulsar_period=500.0) == pytest.approx(
         expected, rel=1e-6
     )
+
+
+def test_positivity_null_expectation_matches_monte_carlo() -> None:
+    from tauclean.fom import positivity_null_expectation
+
+    rng = np.random.default_rng(0)
+    z = rng.standard_normal(2_000_000)
+    mc = np.mean(z**2 * (z < -1.5))
+    assert positivity_null_expectation() == pytest.approx(0.2611, abs=1e-4)
+    assert positivity_null_expectation() == pytest.approx(mc, rel=0.01)
+    assert positivity_null_expectation(m=2.0) == pytest.approx(
+        2 * positivity_null_expectation()
+    )
+
+
+def test_oversubtraction_onset_interpolates_threshold_crossing() -> None:
+    from tauclean.fom import oversubtraction_onset, positivity_null_expectation
+
+    thr = 3.0 * positivity_null_expectation()
+    taus = np.array([1.0, 2.0, 3.0, 4.0])
+    f_r = np.array([0.1, 0.2, thr - 0.5, thr + 0.5])  # crosses mid-way 3 -> 4
+    assert oversubtraction_onset(taus, f_r) == pytest.approx(3.5)
+
+
+def test_oversubtraction_onset_nan_when_edge_not_bracketed() -> None:
+    from tauclean.fom import oversubtraction_onset
+
+    taus = np.array([1.0, 2.0, 3.0])
+    assert np.isnan(oversubtraction_onset(taus, np.array([0.1, 0.1, 0.1])))
+    assert np.isnan(oversubtraction_onset(taus, np.array([9.0, 9.0, 9.0])))
+
+
+def _fake_results(f_r_values, taus):
+    return [
+        SimpleNamespace(
+            tau=float(t),
+            figures_of_merit=FigureOfMeritSet(
+                consistence=8,
+                positivity=float(f),
+                skewness=0.5,
+                total_rms=1.2,
+                initial_off_rms=1.0,
+                nbins=10,
+            ),
+        )
+        for t, f in zip(taus, f_r_values)
+    ]
+
+
+def test_estimate_best_tau_uses_onset_and_weights() -> None:
+    from tauclean.fom import positivity_null_expectation
+
+    analyzer = TauSearchAnalyzer()
+    taus = np.linspace(1.0, 10.0, 10)
+    thr = 3.0 * positivity_null_expectation()
+    f_r = np.where(taus < 5.5, 0.1, thr + 5.0)  # step between 5 and 6
+    results = _fake_results(f_r, taus)
+
+    onset_only = analyzer.estimate_best_tau(
+        results,
+        fom_weights={"onset": 1.0, "r_phi": 0.0},
+        fractional_error_floor=0.0,
+    )
+    assert 5.0 < onset_only.best_tau < 6.0
+    # single estimate: error is just the grid step
+    assert onset_only.uncertainty == pytest.approx(1.0)
+
+    with_floor = analyzer.estimate_best_tau(
+        results, fom_weights={"onset": 1.0, "r_phi": 0.0}
+    )
+    assert with_floor.uncertainty > onset_only.uncertainty
+
+
+def test_estimate_best_tau_all_weights_zero_returns_nan() -> None:
+    analyzer = TauSearchAnalyzer()
+    results = _fake_results([0.1] * 5, np.arange(1.0, 6.0))
+    zero = {k: 0.0 for k in ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")}
+    est = analyzer.estimate_best_tau(results, fom_weights=zero)
+    assert np.isnan(est.best_tau)

@@ -7,7 +7,7 @@ import numpy as np
 
 from .. import plotting
 from ..clean_api import clean
-from ..fom import TauSearchAnalyzer
+from ..fom import DEFAULT_FOM_WEIGHTS, TauSearchAnalyzer
 from ..kernels import KernelRegistry, get_kernel
 from ..response import (
     dm_delay,
@@ -29,7 +29,7 @@ logger.addHandler(ch)
 
 tau_search_analyzer = TauSearchAnalyzer(logger=logger)
 
-_VALID_FOM_NAMES = ("f_r", "gamma", "f_c", "r_sigma", "r_phi")
+_VALID_FOM_NAMES = ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")
 
 
 def _parse_fom_weights(spec: str) -> dict:
@@ -266,8 +266,10 @@ def main():
         help="Override the default figure-of-merit weights used to select "
         "the best tau from a search. Comma-separated NAME=WEIGHT pairs "
         f"(names: {', '.join(_VALID_FOM_NAMES)}), e.g. "
-        "'f_r=1.0,gamma=0.2'. Weights must be floats in [0, 1]. FOMs not "
-        "mentioned keep their default weight.",
+        "'f_r=1.0,gamma=0.2'. Weights must be floats in [0, 1]; 0 excludes "
+        "a FOM. FOMs not mentioned keep their default weight (defaults: "
+        + ", ".join(f"{k}={v:g}" for k, v in DEFAULT_FOM_WEIGHTS.items())
+        + "). 'onset' is the over-subtraction onset of f_r.",
     )
 
     other_group = parser.add_argument_group("Other options")

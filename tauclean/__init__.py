@@ -21,11 +21,15 @@ from .clean_api import clean
 from .cleaner import Cleaner, CleanResult
 from .components import ComponentHistory, SubtractedComponent
 from .fom import (
+    DEFAULT_FOM_WEIGHTS,
+    LEGACY_FOM_WEIGHTS,
     FigureOfMeritEvaluator,
     FigureOfMeritSeries,
     FigureOfMeritSet,
     TauEstimate,
     TauSearchAnalyzer,
+    oversubtraction_onset,
+    positivity_null_expectation,
 )
 from .kernels import Kernel, KernelRegistry, get_kernel
 from .noise import (
@@ -45,6 +49,10 @@ from .response import (
 )
 
 __all__ = [
+    "DEFAULT_FOM_WEIGHTS",
+    "LEGACY_FOM_WEIGHTS",
+    "oversubtraction_onset",
+    "positivity_null_expectation",
     "AutoWindowNoiseEstimator",
     "CleanResult",
     "Cleaner",

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.signal import find_peaks, savgol_filter
+from scipy.stats import norm
 
 from .circular import bin_grid
 
@@ -180,6 +181,93 @@ def find_fom_tau_peaks(
     )
 
 
+#: Default threshold, in units of the white-noise expectation of ``f_r``, used
+#: to define the over-subtraction onset.
+ONSET_K = 3.0
+
+#: Nominal weights for combining the per-FOM tau estimates (each in [0, 1]).
+#: ``onset`` (over-subtraction onset of ``f_r``) and ``r_phi`` (fraction of
+#: residual points consistent with the off-pulse noise) were the most accurate
+#: and least scattered in the simulations used to choose them; the others
+#: are available but given zero weight by default. See
+#: ``notebooks/oversubtraction_onset.ipynb``.
+DEFAULT_FOM_WEIGHTS = {
+    "onset": 1.0,
+    "r_phi": 0.5,
+    "f_r": 0.0,
+    "gamma": 0.0,
+    "f_c": 0.0,
+    "r_sigma": 0.0,
+}
+
+#: Weights used by tauclean before the onset estimator was added.
+LEGACY_FOM_WEIGHTS = {
+    "onset": 0.0,
+    "r_phi": 0.8,
+    "f_r": 1.0,
+    "gamma": 0.2,
+    "f_c": 0.0,
+    "r_sigma": 0.5,
+}
+
+#: Default fractional systematic floor added to the nominal uncertainty.
+DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.10
+
+
+def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
+    """Expected value of the positivity FOM ``f_r`` for pure white Gaussian noise.
+
+    For a zero-mean Gaussian residual with the same rms as ``off_rms``,
+    ``E[f_r] = m * E[z^2 ; z < -x] = m * (x*phi(x) + Q(x))``, where ``phi`` is
+    the standard normal density and ``Q`` its upper-tail probability
+    (0.261 for ``x=1.5, m=1``).
+    """
+    return float(m * (x * norm.pdf(x) + norm.sf(x)))
+
+
+def oversubtraction_onset(
+    taus: np.ndarray,
+    f_r: np.ndarray,
+    k: float = ONSET_K,
+    x: float = 1.5,
+    m: float = 1.0,
+    logger: logging.Logger | None = None,
+) -> float:
+    """Estimate tau as the point where CLEAN starts to over-subtract.
+
+    Returns the (linearly interpolated) trial tau at which ``f_r`` first rises
+    above ``k`` times its white-noise expectation
+    (:func:`positivity_null_expectation`), scanning from small to large tau.
+    Returns NaN if ``f_r`` never exceeds the threshold (the search does not
+    extend past the true tau) or already exceeds it at the smallest trial tau
+    (the search starts above the true tau).
+    """
+    log = logger or logging.getLogger(__name__)
+    taus = np.asarray(taus, dtype=float)
+    f_r = np.asarray(f_r, dtype=float)
+    threshold = k * positivity_null_expectation(x, m)
+    above = np.flatnonzero(f_r > threshold)  # NaN compares False
+    if above.size == 0:
+        log.warning(
+            "f_r never exceeds the over-subtraction threshold (%.3g); the "
+            "search may not extend above the true tau.",
+            threshold,
+        )
+        return float("nan")
+    i = int(above[0])
+    if i == 0:
+        log.warning(
+            "f_r already exceeds the over-subtraction threshold (%.3g) at the "
+            "smallest trial tau; the search may start above the true tau.",
+            threshold,
+        )
+        return float("nan")
+    f0, f1 = f_r[i - 1], f_r[i]
+    return float(
+        taus[i - 1] + (threshold - f0) / (f1 - f0) * (taus[i] - taus[i - 1])
+    )
+
+
 class FigureOfMeritEvaluator:
     """Evaluate per-run figures of merit."""
 
@@ -336,38 +424,47 @@ class TauSearchAnalyzer:
         norm_fom_peak_prominance: float | None = None,
         smoothing_window_size: int | None = None,
         fom_weights: dict | None = None,
+        onset_k: float = ONSET_K,
+        fractional_error_floor: float = DEFAULT_FRACTIONAL_ERROR_FLOOR,
     ) -> TauEstimate:
-        taus, fom_series = self.build_series(results)
-        fom_names = [series.name for series in fom_series]
+        """Weighted-mean best tau from several per-FOM estimates.
 
-        default_fom_weights = {
-            "f_r": 1.0,
-            "gamma": 0.2,
-            "f_c": 0.0,
-            "r_sigma": 0.5,
-            "r_phi": 0.8,
-        }
-        if fom_weights is None:
-            fom_weights = default_fom_weights
-        else:
-            for key, default_value in default_fom_weights.items():
-                if key in fom_weights:
-                    if not (
-                        isinstance(fom_weights[key], float)
-                        and 0 <= fom_weights[key] <= 1
-                    ):
-                        self.logger.warning(
-                            "Weight for FOM=%s is not a float in the range 0 <= x <= 1! Setting to 0.",
-                            key,
-                        )
-                        fom_weights[key] = 0
-                else:
-                    fom_weights[key] = default_value
+        Each figure of merit gives its own tau estimate: the five curves in
+        :meth:`build_series` through 3rd-derivative peak finding, and
+        ``"onset"`` through :func:`oversubtraction_onset` applied to ``f_r``.
+        The estimates are combined with ``fom_weights`` (see
+        :data:`DEFAULT_FOM_WEIGHTS`; FOMs not mentioned keep their default
+        weight, and a weight of 0 excludes a FOM). FOMs that give no estimate
+        are dropped.
+
+        The uncertainty is the weighted standard deviation of the individual
+        estimates, the trial-grid step and ``fractional_error_floor`` times the
+        best tau, added in quadrature. The floor represents the systematic
+        offset of the onset estimator seen in simulation (about 5-15%); set it
+        to 0 to recover the pure disagreement-plus-grid-step error.
+        """
+        taus, fom_series = self.build_series(results)
+
+        weights_by_name = dict(DEFAULT_FOM_WEIGHTS)
+        for key, value in (fom_weights or {}).items():
+            if key not in weights_by_name:
+                self.logger.warning("Unknown FOM name %r in fom_weights.", key)
+                continue
+            if not (isinstance(value, (int, float)) and 0 <= value <= 1):
+                self.logger.warning(
+                    "Weight for FOM=%s is not a number in the range 0 <= x <= 1! Setting to 0.",
+                    key,
+                )
+                value = 0.0
+            weights_by_name[key] = float(value)
 
         multi_peak_flag = 0
-        fom_tau_estimates = []
+        used_names: list[str] = []
+        estimates: list[float] = []
 
         for series in fom_series:
+            if weights_by_name[series.name] <= 0:
+                continue
             self.logger.debug(
                 "Finding 'best' tau from FOM=%7s via 3rd deriv.", series.name
             )
@@ -387,18 +484,35 @@ class TauSearchAnalyzer:
                 multi_peak_flag += 1
 
             if result.tau_estimate is not None:
-                fom_tau_estimates.append(result.tau_estimate)
+                used_names.append(series.name)
+                estimates.append(result.tau_estimate)
                 self.logger.info(
                     "Best tau from metric=%7s is: %.2f ms (wt=%g)",
                     series.name,
                     result.tau_estimate,
-                    fom_weights[series.name],
+                    weights_by_name[series.name],
                 )
             else:
                 self.logger.debug(
                     "Excluding FOM=%s from further analysis.", series.name
                 )
-                fom_weights.pop(series.name, None)
+
+        if weights_by_name["onset"] > 0:
+            f_r = next(s.values for s in fom_series if s.name == "f_r")
+            onset = oversubtraction_onset(
+                taus, f_r, k=onset_k, logger=self.logger
+            )
+            if np.isfinite(onset):
+                used_names.append("onset")
+                estimates.append(onset)
+                self.logger.info(
+                    "Best tau from metric=%7s is: %.2f ms (wt=%g)",
+                    "onset",
+                    onset,
+                    weights_by_name["onset"],
+                )
+            else:
+                self.logger.debug("Excluding FOM=onset from further analysis.")
 
         if multi_peak_flag > 0:
             self.logger.info(
@@ -406,20 +520,26 @@ class TauSearchAnalyzer:
                 multi_peak_flag,
             )
 
-        fom_tau_estimates = np.array(fom_tau_estimates)
-        weights = np.array(
-            [fom_weights[name] for name in fom_names if name in fom_weights]
-        )
-        fom_wt_mean_tau = np.average(
-            fom_tau_estimates, weights=np.array(weights)
-        )
+        fom_tau_estimates = np.array(estimates)
+        weights = np.array([weights_by_name[name] for name in used_names])
+        if fom_tau_estimates.size == 0:
+            self.logger.warning(
+                "No figure of merit with non-zero weight gave a tau estimate."
+            )
+            return TauEstimate(best_tau=np.nan, uncertainty=np.nan)
+
+        fom_wt_mean_tau = np.average(fom_tau_estimates, weights=weights)
         fom_wt_std_tau = np.sqrt(
             np.average(
                 (fom_tau_estimates - fom_wt_mean_tau) ** 2, weights=weights
             )
         )
         d_tau = taus[1] - taus[0]
-        wt_err = np.sqrt(fom_wt_std_tau**2 + d_tau**2)
+        wt_err = np.sqrt(
+            fom_wt_std_tau**2
+            + d_tau**2
+            + (fractional_error_floor * fom_wt_mean_tau) ** 2
+        )
 
         self.logger.info(
             "Best overall tau = %.2f +/- %.2f ms  (weighted mean, weighted error)",
