@@ -12,6 +12,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from tauclean.fom import LEGACY_FOM_WEIGHTS
+from tauclean.fom import oversubtraction_onset as pkg_onset
+
 from tauclean import (
     TauSearchAnalyzer,
     clean,
@@ -212,7 +215,9 @@ def run_trials(
 # Per-FOM tau estimates (to see which figure of merit, if any, is misleading)
 # ---------------------------------------------------------------------------
 FOM_NAMES = ["f_r", "gamma", "f_c", "r_sigma", "r_phi"]
-ESTIMATORS = ["combined"] + FOM_NAMES + ["onset"]
+# "combined" is the pre-onset (legacy-weight) combination, kept so earlier notebooks stay
+# comparable; "onset" is the fixed-threshold onset; "onset_knee" is the package default.
+ESTIMATORS = ["combined"] + FOM_NAMES + ["onset", "onset_knee"]
 
 
 def residual_noise_stat(result) -> float:
@@ -270,12 +275,15 @@ def estimates_from_results(results) -> dict:
         except Exception:
             pass
     try:
-        est = analyzer.estimate_best_tau(results)
+        est = analyzer.estimate_best_tau(
+            results, fom_weights=LEGACY_FOM_WEIGHTS, fractional_error_floor=0.0
+        )
         out["combined"], out["combined_err"] = est.best_tau, est.uncertainty
     except Exception:
         pass
     f_r = next(s.values for s in series if s.name == "f_r")
     out["onset"] = oversubtraction_onset(taus, f_r)
+    out["onset_knee"] = pkg_onset(taus, f_r, logger=_QUIET)
     return out
 
 
