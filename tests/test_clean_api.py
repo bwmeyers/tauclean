@@ -253,3 +253,27 @@ def test_clean_default_scaling_is_gain(thin_profile: np.ndarray) -> None:
     assert float(np.max(comp.subtracted_response)) == pytest.approx(
         comp.component_amplitude, rel=1e-6
     )
+
+
+@pytest.mark.parametrize("scaling", ["gain", "rms"])
+@pytest.mark.parametrize("threshold", [3.0, 4.0])
+def test_clean_result_is_independent_of_component_tracking(
+    thin_profile: np.ndarray, scaling: str, threshold: float
+) -> None:
+    """Tracking components updates the full noise statistics every iteration,
+    whereas the untracked loop only updates the off-pulse mean and rms. The two
+    must give identical results."""
+    kwargs = dict(
+        period=500.0, gain=0.05, threshold=threshold, component_scaling=scaling
+    )
+    plain = clean(thin_profile, 20.0, **kwargs)
+    tracked = clean(thin_profile, 20.0, track_components=True, **kwargs)
+
+    assert plain.niter == tracked.niter > 1
+    for name in ("profile", "cc", "recon"):
+        np.testing.assert_array_equal(getattr(plain, name), getattr(tracked, name))
+    for name in (
+        "off_rms", "off_mean", "on_rms", "on_mean", "total_mean", "total_rms",
+    ):
+        assert getattr(plain, name) == getattr(tracked, name)
+    assert plain.figures_of_merit == tracked.figures_of_merit

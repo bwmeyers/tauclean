@@ -207,6 +207,17 @@ class Cleaner:
             ComponentHistory() if self.track_components else None
         )
 
+        # The loop only needs the off-pulse mean and rms of the current
+        # residual (for the stopping and eligibility limits), so only those are
+        # updated per iteration. The full set of noise statistics is computed
+        # once, after the loop (or per iteration when components are tracked,
+        # since the history records them).
+        initial_noise = profile_data.current_noise
+        if initial_noise is None:
+            raise ValueError("Profile noise properties are not initialized")
+        off_mean = initial_noise.off_mean
+        off_rms = initial_noise.off_rms
+
         active_logger.debug("Initiating clean loop for tau=%g ms", tau)
         while True:
             if (self.iter_limit is not None) and (niter >= self.iter_limit):
@@ -215,20 +226,14 @@ class Cleaner:
                 )
                 break
 
-            current_noise = profile_data.current_noise
-            if current_noise is None:
-                raise ValueError("Profile noise properties are not initialized")
             if not _keep_cleaning(
-                profile_data.on_pulse(profile),
-                profile_data.off_pulse(profile),
+                np.max(profile[on_pulse_bins]),
+                off_mean,
+                off_rms,
                 threshold=self.threshold,
             ):
                 break
-            noise_limit = max(
-                0.0,
-                current_noise.off_mean
-                + self.threshold * current_noise.off_rms,
-            )
+            noise_limit = max(0.0, off_mean + self.threshold * off_rms)
             eligible = profile > noise_limit
             if component_mask is not None:
                 eligible &= component_mask
@@ -283,6 +288,8 @@ class Cleaner:
 
             if component_history is not None:
                 current_noise = profile_data.update_noise(cleaned)
+                off_mean = current_noise.off_mean
+                off_rms = current_noise.off_rms
                 component_history.add(
                     SubtractedComponent(
                         iteration=niter,
@@ -301,7 +308,9 @@ class Cleaner:
                     )
                 )
             else:
-                profile_data.update_noise(cleaned)
+                off_values = cleaned[off_pulse_bins]
+                off_mean = float(np.mean(off_values))
+                off_rms = float(np.std(off_values))
 
             profile = cleaned
 
@@ -326,9 +335,7 @@ class Cleaner:
 
         n_unique = np.count_nonzero(clean_components)
 
-        final_noise = profile_data.current_noise
-        if final_noise is None:
-            final_noise = profile_data.update_noise(profile)
+        final_noise = profile_data.update_noise(profile)
 
         figures_of_merit = fom_evaluator.evaluate(
             profile=profile,
@@ -447,10 +454,7 @@ def _parse_component_window(
 
 
 def _keep_cleaning(
-    on: np.ndarray, off: np.ndarray, threshold: float = 3.0
+    datamax: float, off_mean: float, off_rms: float, threshold: float = 3.0
 ) -> bool:
-    rms = np.std(off)
-    mean = np.mean(off)
-    datamax = np.max(on)
-    limit = mean + threshold * rms
-    return datamax > limit
+    """Keep cleaning while the on-pulse maximum exceeds the noise limit."""
+    return datamax > off_mean + threshold * off_rms
