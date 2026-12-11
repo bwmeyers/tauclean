@@ -27,6 +27,7 @@ def clean(
     component_window: str | None = None,
     track_components: bool = False,
     logger: logging.Logger | None = None,
+    component_scaling: str = "gain",
 ) -> CleanResult:
     """Run CLEAN deconvolution using the canonical service implementation.
 
@@ -36,6 +37,12 @@ def clean(
         One of 'onpulse'/'on', 'offpulse'/'off', 'all'/'total', or a
         comma-separated list of 'START-END' bin ranges (end-exclusive).
         Defaults to no restriction.
+    :param component_scaling: how the amount subtracted per iteration is set.
+        ``"gain"`` (default) subtracts ``gain`` times the current residual peak
+        (classic Hogbom CLEAN), so the recorded component amplitude equals what
+        was subtracted. ``"rms"`` subtracts a unit-peak response scaled to the
+        initial off-pulse rms (the original behaviour; fewer iterations, but it
+        over-subtracts at large N and tau).
     """
     cleaner = Cleaner(
         period=period,
@@ -53,5 +60,6 @@ def clean(
         component_window=component_window,
         track_components=track_components,
         logger=logger,
+        component_scaling=component_scaling,
     )
     return cleaner.run(data, tau)

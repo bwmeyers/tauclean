@@ -231,6 +231,17 @@ def main():
     )
 
     clean_group.add_argument(
+        "--component-scaling",
+        choices=("gain", "rms"),
+        default="gain",
+        help="How the amount subtracted per CLEAN iteration is set: 'gain' "
+        "subtracts gain x the current residual peak (classic CLEAN); 'rms' "
+        "subtracts a fixed amount scaled to the off-pulse rms (the previous "
+        "behaviour: fewer iterations, but it over-subtracts at large "
+        "N/tau).",
+    )
+
+    clean_group.add_argument(
         "--cc-window",
         metavar="WINDOW",
         type=str,
@@ -382,6 +393,7 @@ def execute_tauclean(args):
         "rest_func": restoring_fn,
         "onpulse_estimator": args.onpulse,
         "component_window": args.cc_window,
+        "component_scaling": args.component_scaling,
     }
 
     # Create a master list that will contain the output for each trial

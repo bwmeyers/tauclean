@@ -214,3 +214,42 @@ def test_clean_result_records_periodic_kernel_choice(periodic: bool) -> None:
     )
 
     assert result.periodic_kernel is periodic
+
+
+def test_clean_rejects_unknown_component_scaling(thin_profile: np.ndarray) -> None:
+    with pytest.raises(ValueError, match="component_scaling"):
+        clean(thin_profile, 20.0, period=500.0, component_scaling="nope")
+
+
+@pytest.mark.parametrize("scaling", ["rms", "gain"])
+def test_clean_component_scaling_sets_subtracted_peak(
+    thin_profile: np.ndarray, scaling: str
+) -> None:
+    """'gain' subtracts gain x the residual peak (= the recorded component
+    amplitude); 'rms' subtracts a fixed peak equal to the initial off rms."""
+    result = clean(
+        thin_profile,
+        20.0,
+        period=500.0,
+        gain=0.05,
+        track_components=True,
+        component_scaling=scaling,
+    )
+    history = result.component_history
+    assert history is not None and len(history.components) > 0
+    for comp in history.components[:5]:
+        peak = float(np.max(comp.subtracted_response))
+        expected = (
+            comp.component_amplitude if scaling == "gain" else result.init_off_rms
+        )
+        assert peak == pytest.approx(expected, rel=1e-6)
+
+
+def test_clean_default_scaling_is_gain(thin_profile: np.ndarray) -> None:
+    result = clean(
+        thin_profile, 20.0, period=500.0, gain=0.05, track_components=True
+    )
+    comp = result.component_history.components[0]
+    assert float(np.max(comp.subtracted_response)) == pytest.approx(
+        comp.component_amplitude, rel=1e-6
+    )

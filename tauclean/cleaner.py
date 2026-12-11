@@ -93,6 +93,16 @@ class Cleaner:
     component_window: str | None = None
     track_components: bool = False
     logger: logging.Logger | None = None
+    # How the amount subtracted per iteration is set (peak of the unit-peak
+    # response placed at the current residual maximum):
+    #   "gain" - ``gain * residual peak``: classic Hogbom CLEAN, so the recorded
+    #            component amplitude is what was subtracted and the step shrinks
+    #            as the residual approaches the stopping threshold (default).
+    #   "rms"  - a fixed ``init_off_rms`` per iteration (the original behaviour).
+    #            Fewer iterations at high S/N, but ``gain`` does not control the
+    #            subtraction, the recorded component weights differ from what was
+    #            subtracted, and the fixed step over-subtracts at large N / tau.
+    component_scaling: str = "gain"
 
     def run(self, data: np.ndarray | ProfileData, tau: float) -> CleanResult:
         active_logger = self.logger or logger
@@ -100,6 +110,11 @@ class Cleaner:
 
         if not np.isfinite(self.gain) or self.gain <= 0:
             raise ValueError("CLEAN gain must be a finite positive number")
+        if self.component_scaling not in ("rms", "gain"):
+            raise ValueError(
+                "component_scaling must be 'rms' or 'gain', got "
+                f"{self.component_scaling!r}"
+            )
 
         if isinstance(data, ProfileData):
             profile_data = data
@@ -251,7 +266,10 @@ class Cleaner:
                     f"Degenerate CLEAN component for tau={tau:g} ms "
                     f"(peak={component_peak})"
                 )
-            component = init_off_rms * (component / component_peak)
+            if self.component_scaling == "gain":
+                component = cc_amp * (component / component_peak)
+            else:
+                component = init_off_rms * (component / component_peak)
 
             if component.size != profile.size:
                 active_logger.error(

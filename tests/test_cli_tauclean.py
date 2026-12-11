@@ -28,6 +28,7 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "no_periodic_kernel": False,
         "onpulse": "auto",
         "cc_window": None,
+        "component_scaling": "gain",
         "thresh": 3.0,
         "gain": 0.05,
         "iterlim": 2,
@@ -79,6 +80,16 @@ def test_tauclean_main_parses_and_executes(
     )
 
     main()
+
+
+@pytest.mark.parametrize("scaling", ["gain", "rms"])
+def test_execute_tauclean_accepts_component_scaling(
+    thin_profile: np.ndarray, tmp_path, serial_pool, scaling: str
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    execute_tauclean(_args(str(profile), component_scaling=scaling))
 
 
 @pytest.mark.parametrize(
