@@ -190,14 +190,15 @@ ONSET_K = 3.0
 ONSET_KTOP = 30.0
 
 #: Nominal weights for combining the per-FOM tau estimates (each in [0, 1]).
-#: ``onset`` (over-subtraction onset of ``f_r``) and ``r_phi`` (fraction of
-#: residual points consistent with the off-pulse noise) were the most accurate
-#: and least scattered in the simulations used to choose them; the others
-#: are available but given zero weight by default. See
-#: ``notebooks/oversubtraction_onset.ipynb``.
+#: ``onset`` (over-subtraction onset of ``f_r``) was the most accurate FOM in
+#: simulations with gain-scaled CLEAN. ``r_phi`` (fraction of residual points
+#: consistent with the off-pulse noise) gets a small weight so that an estimate
+#: still exists when the onset is undefined; larger weights bias tau high. The
+#: others are available but given zero weight by default. See
+#: ``notebooks/fom_revalidation_gain.ipynb``.
 DEFAULT_FOM_WEIGHTS = {
     "onset": 1.0,
-    "r_phi": 0.25,
+    "r_phi": 0.1,
     "f_r": 0.0,
     "gamma": 0.0,
     "f_c": 0.0,
@@ -214,8 +215,9 @@ LEGACY_FOM_WEIGHTS = {
     "r_sigma": 0.5,
 }
 
-#: Default fractional systematic floor added to the nominal uncertainty.
-DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.05
+#: Default fractional systematic floor added to the nominal uncertainty
+#: (about the 5-8% low bias of the onset estimate seen in simulations).
+DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.10
 
 
 def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
