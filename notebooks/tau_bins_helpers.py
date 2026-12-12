@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cpu_limit import pool_size
+
 from tauclean.fom import LEGACY_FOM_WEIGHTS
 from tauclean.fom import oversubtraction_onset as pkg_onset
 
@@ -206,7 +208,7 @@ def run_trials(
         for t in taus_true
         for i in range(n_real)
     ]
-    with mp.Pool(ncpus) as pool:
+    with mp.Pool(pool_size(ncpus)) as pool:
         out = pool.map(_trial, jobs, chunksize=1)
     return np.array(out)
 
@@ -312,7 +314,7 @@ def run_trials_detailed(cfg, nbins_list, taus_true, n_real, ncpus=None,
     """Columns: nbins, tau_true, seed, then one column per ESTIMATORS entry."""
     jobs = [(cfg, n, t, seed0 + i, grid)
             for n in nbins_list for t in taus_true for i in range(n_real)]
-    with mp.Pool(ncpus) as pool:
+    with mp.Pool(pool_size(ncpus)) as pool:
         return np.array(pool.map(_trial_detailed, jobs, chunksize=1))
 
 
@@ -350,5 +352,5 @@ def run_fr_curves(cfg, nbins_list, taus_true, n_real, xs=(1.0, 1.5, 2.0),
     """List of (nbins, tau_true, seed, taus, fr[n_tau, len(xs)], stats[n_tau, 3: neg-frac, mean/sigma, niter])."""
     jobs = [(cfg, n, t, seed0 + i, grid, tuple(xs))
             for n in nbins_list for t in taus_true for i in range(n_real)]
-    with mp.Pool(ncpus) as pool:
+    with mp.Pool(pool_size(ncpus)) as pool:
         return pool.map(_trial_fr, jobs, chunksize=1)

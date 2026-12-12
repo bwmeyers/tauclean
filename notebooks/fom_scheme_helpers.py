@@ -19,6 +19,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from cpu_limit import pool_size
+
 from tauclean import (
     TauSearchAnalyzer,
     clean,
@@ -70,6 +72,7 @@ class SchemeConfig:
     periodic_kernel: bool = True
     iter_limit: int = 20000
     gain: float = 0.01
+    onpulse: str = "auto"  # on-pulse estimator: 'auto', 'spline' or 'START END'
 
     # --- instrumental response actually present in the simulated data (ms) ---
     # (the profile-bin boxcar, period/nbins, is always present from folding)
@@ -185,6 +188,7 @@ def run_search(cfg: SchemeConfig, profile: np.ndarray, taus: np.ndarray):
                 rest_func=rest,
                 logger=_QUIET,
                 iter_limit=cfg.iter_limit,
+                onpulse_estimator=cfg.onpulse,
             )
         except Exception:  # degenerate component etc.: drop the trial
             continue
@@ -243,7 +247,7 @@ def run_grid(
         for r in ratios
         for i in range(n_real)
     ]
-    with mp.Pool(ncpus) as pool:
+    with mp.Pool(pool_size(ncpus)) as pool:
         return pool.map(_trial, jobs, chunksize=1)
 
 
