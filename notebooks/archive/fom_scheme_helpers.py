@@ -4,6 +4,11 @@ The archived notebooks use ``import fom_scheme_helpers as fh``; this keeps them
 working by re-exporting the old names.
 """
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # notebooks/
+
 from experiments.runner import (  # noqa: F401
     FOM_FIELDS as _FOM_FIELDS,
     _trial,
