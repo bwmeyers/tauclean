@@ -104,6 +104,33 @@ attributes include:
     :class:`tauclean.fom.FigureOfMeritSet` for the run
 - ``niter`` - Number of iterations performed
 - ``profile``, ``off_rms``, and ``on_rms`` - Final residual and noise metrics
+- ``snr`` - A :class:`tauclean.snr.SnrEstimate`: the peak S/N of the profile
+  (peak over off-pulse rms), its approximate uncertainty, and a trust level
+  (``'reliable'``, ``'marginal'`` or ``'unreliable'``)
+
+Signal-to-noise and how far to trust tau
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Recovery of the scattering time depends strongly on the profile S/N. In
+simulation it is reliable at a peak S/N of about 50 or higher, marginal near
+20 (the estimate is biased low and the quoted uncertainty is too small), and
+fails below that (see :doc:`validation`). tauclean therefore estimates the
+S/N from every profile and reports it with the result:
+
+- ``result.snr`` on each :class:`~tauclean.cleaner.CleanResult`;
+- ``estimate.snr`` and ``estimate.reliability`` (a plain-language note) on the
+  :class:`~tauclean.fom.TauEstimate` returned by
+  :meth:`~tauclean.fom.TauSearchAnalyzer.estimate_best_tau`;
+- a log line from the ``tauclean`` command, at warning level when the S/N is
+  not in the reliable band, for example
+  ``Peak S/N = 41 +/- 4 (marginal). Marginal S/N: tau is typically biased low
+  by 10-20% ...``;
+- an annotation on the figures-of-merit and reconstruction plots, coloured
+  green, orange or red by trust level.
+
+The note also warns if the best tau is narrower than 16 profile bins or wider
+than 20% of the period, outside the range covered by the validation. The
+estimate itself is uncertain by roughly 10-15%, and slightly high at low S/N.
 
 Advanced Usage
 ~~~~~~~~~~~~~~

@@ -16,4 +16,5 @@ Modules
    tauclean.noise
    tauclean.profile
    tauclean.response
+   tauclean.snr
    tauclean.plotting

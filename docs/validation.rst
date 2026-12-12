@@ -102,7 +102,11 @@ higher.)
   under-estimates the error by about 1.4x at S/N 20 and 2x or more below that.
 * No flag derived from disagreement between the figures of merit was able to
   identify bad estimates. The signal-to-noise ratio itself is the practical
-  guide.
+  guide, and tauclean reports it with every result (``result.snr``, the
+  ``tauclean`` log and the diagnostic plots) with the trust bands above:
+  reliable at an estimated S/N of 50 or higher, marginal from 20 to 50,
+  unreliable below 20. The estimate (peak over off-pulse rms) is uncertain by
+  roughly 10-15% and slightly high at low S/N.
 
 Known limits
 ------------
