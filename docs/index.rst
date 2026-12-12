@@ -9,6 +9,7 @@ shapes and ISM broadening functions.
    :caption: Contents:
 
    getting_started
+   validation
    api/index
    references
 
