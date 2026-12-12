@@ -81,6 +81,10 @@ Key parameters for the :func:`tauclean.clean_api.clean` function:
 - **iter_limit** (int): Maximum iterations (default: 1000)
 - **onpulse_estimator** (str): On-pulse region definition:
   - ``'auto'`` - Automatically determine on/off-pulse regions
+    (quietest sliding window)
+  - ``'spline'`` - Determine on/off-pulse regions from a periodic spline
+    whose smoothness is chosen so that the residuals are as white as
+    possible (see :class:`tauclean.noise.SplineWhitenessNoiseEstimator`)
   - A string of the form ``"START END"`` for an explicit on-pulse range.
     Profiles are cyclic, so ``START`` may exceed ``END`` to wrap through the
     end of the profile (e.g. ``"900 100"``). Multiple ranges may be given as a

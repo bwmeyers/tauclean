@@ -36,6 +36,7 @@ from .noise import (
     AutoWindowNoiseEstimator,
     NoiseEstimator,
     NoiseStats,
+    SplineWhitenessNoiseEstimator,
     UserDefinedOnPulseNoiseEstimator,
 )
 from .profile import ProfileData
@@ -66,6 +67,7 @@ __all__ = [
     "NoiseStats",
     "ProfileData",
     "ResponseComponent",
+    "SplineWhitenessNoiseEstimator",
     "SubtractedComponent",
     "TauEstimate",
     "TauSearchAnalyzer",

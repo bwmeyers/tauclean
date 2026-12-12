@@ -16,7 +16,11 @@ from .circular import (
 from .components import ComponentHistory, SubtractedComponent
 from .fom import FigureOfMeritEvaluator, FigureOfMeritSet
 from .kernels import Kernel
-from .noise import AutoWindowNoiseEstimator, UserDefinedOnPulseNoiseEstimator
+from .noise import (
+    AutoWindowNoiseEstimator,
+    SplineWhitenessNoiseEstimator,
+    UserDefinedOnPulseNoiseEstimator,
+)
 from .profile import ProfileData
 from .response import gaussian, reconstruct
 
@@ -140,6 +144,8 @@ class Cleaner:
         )
         if self.onpulse_estimator == "auto":
             estimator = AutoWindowNoiseEstimator()
+        elif self.onpulse_estimator == "spline":
+            estimator = SplineWhitenessNoiseEstimator()
         else:
             estimator = UserDefinedOnPulseNoiseEstimator.from_string(
                 self.onpulse_estimator

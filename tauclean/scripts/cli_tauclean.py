@@ -191,12 +191,13 @@ def main():
     clean_group.add_argument(
         "-o",
         "--onpulse",
-        metavar="'START END[,START END...]' or 'auto'",
+        metavar="'START END[,START END...]', 'auto' or 'spline'",
         type=str,
         default="auto",
         help="""Boundaries of the on-pulse region. Format as 'START END', or 
         if set to 'auto', will automatically compute on- and off-pulse 
-        regions. The profile is cyclic, so START may be larger than END
+        regions from the quietest sliding window, or 'spline' to define
+        them from a whiteness-optimised spline fit to the profile. The profile is cyclic, so START may be larger than END
         to wrap through the end of the profile (e.g. '900 100'). Multiple
         ranges can be given as a comma-separated list (e.g. 
         '100 200,400 450').""",

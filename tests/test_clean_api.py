@@ -277,3 +277,12 @@ def test_clean_result_is_independent_of_component_tracking(
     ):
         assert getattr(plain, name) == getattr(tracked, name)
     assert plain.figures_of_merit == tracked.figures_of_merit
+
+
+def test_clean_accepts_spline_onpulse_estimator(thin_profile) -> None:
+    result = clean(
+        thin_profile, 20.0, period=500.0, gain=0.05, onpulse_estimator="spline"
+    )
+
+    assert result.on_bins.size + result.off_bins.size == thin_profile.size
+    assert result.off_rms > 0
