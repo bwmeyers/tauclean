@@ -76,7 +76,7 @@ Key parameters for the :func:`tauclean.clean_api.clean` function:
   - ``'thick_exp'`` - Thick screen with exponential
   - ``'uniform_exp'`` - Uniform with exponential
 
-- **gain** (float): Loop gain for component scaling (default: 0.05)
+- **gain** (float): Loop gain for component scaling (default: 0.01)
 - **threshold** (float): Noise threshold for termination (default: 3.0)
 - **iter_limit** (int): Maximum iterations (default: 1000)
 - **onpulse_estimator** (str): On-pulse region definition:

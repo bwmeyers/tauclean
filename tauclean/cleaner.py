@@ -89,7 +89,7 @@ class Cleaner:
     period: float
     rest_func: np.ndarray | None = None
     inst_resp_func: np.ndarray | None = None
-    gain: float = 0.05
+    gain: float = 0.01
     threshold: float = 3.0
     kernel: Kernel | None = None
     iter_limit: int = 1000

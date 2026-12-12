@@ -19,7 +19,7 @@ times eight noise realisations), so a success rate is uncertain by about
 Current defaults
 ----------------
 
-* ``component_scaling="gain"``: each CLEAN step subtracts ``gain`` times the
+* ``gain = 0.01`` and ``component_scaling="gain"``: each CLEAN step subtracts ``gain`` times the
   residual peak, which removes the over-subtraction that a fixed one-sigma step
   produces at large N and long :math:`\tau`.
 * The CLEAN stopping limit and the figure-of-merit normalisation use the initial
@@ -115,8 +115,7 @@ Known limits
   (0.81).
 * S/N of about 20 or lower, as above.
 * Not tested: other kernels (thick screen), coloured or non-Gaussian noise, a
-  mismatched kernel or response, ``gain = 0.05`` (the ``clean()`` API default;
-  the benchmark uses 0.01), and real data.
+  mismatched kernel or response, other loop gains (the benchmark uses the default, 0.01), and real data.
 
 Reproducing
 -----------

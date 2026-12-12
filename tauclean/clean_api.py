@@ -17,7 +17,7 @@ def clean(
     period: float = 100.0,
     rest_func: np.ndarray | None = None,
     inst_resp_func: np.ndarray | None = None,
-    gain: float = 0.05,
+    gain: float = 0.01,
     threshold: float = 3.0,
     pbftype: str = "thin",
     kernel: Kernel | None = None,
