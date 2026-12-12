@@ -213,11 +213,13 @@ class Cleaner:
             ComponentHistory() if self.track_components else None
         )
 
-        # The loop only needs the off-pulse mean and rms of the current
-        # residual (for the stopping and eligibility limits), so only those are
-        # updated per iteration. The full set of noise statistics is computed
-        # once, after the loop (or per iteration when components are tracked,
-        # since the history records them).
+        # The stopping and eligibility limits use the *initial* off-pulse mean
+        # and rms, which are held fixed for the whole run. Re-measuring the
+        # off-pulse noise on the evolving residual would let over-subtraction
+        # that spills into the off-pulse region (negative lobes) inflate the
+        # rms, raise the limit and stop CLEAN early, which caps the very
+        # over-subtraction signal the figures of merit look for. The noise of
+        # the final residual is still reported on the result.
         initial_noise = profile_data.current_noise
         if initial_noise is None:
             raise ValueError("Profile noise properties are not initialized")
@@ -294,8 +296,6 @@ class Cleaner:
 
             if component_history is not None:
                 current_noise = profile_data.update_noise(cleaned)
-                off_mean = current_noise.off_mean
-                off_rms = current_noise.off_rms
                 component_history.add(
                     SubtractedComponent(
                         iteration=niter,
@@ -313,10 +313,6 @@ class Cleaner:
                         residual_off_rms=float(current_noise.off_rms),
                     )
                 )
-            else:
-                off_values = cleaned[off_pulse_bins]
-                off_mean = float(np.mean(off_values))
-                off_rms = float(np.std(off_values))
 
             profile = cleaned
 
@@ -350,8 +346,8 @@ class Cleaner:
             total_rms=final_noise.total_rms,
             initial_off_rms=init_off_rms,
             nbins=nbins,
-            off_rms=final_noise.off_rms,
-            off_mean=final_noise.off_mean,
+            off_rms=initial_noise.off_rms,
+            off_mean=initial_noise.off_mean,
             threshold=self.threshold,
         )
         recon = reconstruct(clean_components, rest_func)

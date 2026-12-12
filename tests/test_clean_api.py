@@ -286,3 +286,16 @@ def test_clean_accepts_spline_onpulse_estimator(thin_profile) -> None:
 
     assert result.on_bins.size + result.off_bins.size == thin_profile.size
     assert result.off_rms > 0
+
+
+def test_figures_of_merit_use_the_initial_off_pulse_noise(thin_profile) -> None:
+    from tauclean.fom import FigureOfMeritEvaluator
+
+    # Over-subtracting trial: the residual's off-pulse rms moves away from the
+    # initial one, but the stopping limit and the f_r normalisation must not.
+    result = clean(thin_profile, 120.0, period=500.0, gain=0.05)
+
+    evaluator = FigureOfMeritEvaluator()
+    expected = evaluator.positivity(result.profile, result.init_off_rms)
+    assert result.figures_of_merit.positivity == pytest.approx(expected)
+    assert result.off_rms != pytest.approx(result.init_off_rms)
