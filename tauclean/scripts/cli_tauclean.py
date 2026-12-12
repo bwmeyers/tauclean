@@ -1,0 +1,513 @@
+import argparse
+import logging
+import multiprocessing as mp
+import sys
+
+import numpy as np
+
+from .. import plotting
+from ..clean_api import clean
+from ..fom import DEFAULT_FOM_WEIGHTS, TauSearchAnalyzer
+from ..kernels import KernelRegistry, get_kernel
+from ..response import (
+    dm_delay,
+    get_instrumental_response,
+    get_restoring_function,
+)
+
+# Set up the logging configuration
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.DEBUG)
+fmt = logging.Formatter(
+    "%(asctime)s [pid %(process)d] :: %(name)s [%(lineno)d] :: "
+    "%(levelname)s - %(message)s"
+)
+ch = logging.StreamHandler()
+ch.setFormatter(fmt)
+ch.setLevel(logging.INFO)
+logger.addHandler(ch)
+
+tau_search_analyzer = TauSearchAnalyzer(logger=logger)
+
+_VALID_FOM_NAMES = ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")
+
+
+def _parse_fom_weights(spec: str) -> dict:
+    """Parse a comma-separated NAME=WEIGHT string into a FOM weight dict."""
+    weights = {}
+    for pair in spec.split(","):
+        pair = pair.strip()
+        if not pair:
+            continue
+        if "=" not in pair:
+            raise argparse.ArgumentTypeError(
+                f"Invalid FOM weight specification {pair!r}; expected NAME=WEIGHT"
+            )
+        name, _, value = pair.partition("=")
+        name = name.strip()
+        if name not in _VALID_FOM_NAMES:
+            raise argparse.ArgumentTypeError(
+                f"Unknown FOM name {name!r}; expected one of "
+                f"{', '.join(_VALID_FOM_NAMES)}"
+            )
+        try:
+            weight = float(value.strip())
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"Invalid weight {value!r} for FOM {name!r}; must be a float"
+            )
+        if not (0 <= weight <= 1):
+            raise argparse.ArgumentTypeError(
+                f"Weight for FOM {name!r} must be in the range [0, 1], got {weight}"
+            )
+        weights[name] = weight
+    return weights
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="tauclean",
+        description="A tool for deconvolving pulsar pulse profiles.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    obs_group = parser.add_argument_group(
+        "Observing and de-dispersion details"
+    )
+
+    parser.add_argument(
+        "profile",
+        help="The data file containing the folded pulse profile. "
+        "Expects a single column, one value per line.",
+    )
+
+    # Option group for observation and processing details
+    obs_group.add_argument(
+        "-p",
+        "--period",
+        metavar="P",
+        type=float,
+        default=100.0,
+        help="Pulsar period (in ms)",
+    )
+
+    obs_group.add_argument(
+        "--coherent",
+        action="store_true",
+        default=False,
+        help="Whether the data are coherently de-dispersed (affects "
+        "calculation of effective time sampling for reconstruction). "
+        "If yes, DM and frequency options are not required.",
+    )
+
+    obs_group.add_argument(
+        "-d",
+        "--dm",
+        metavar="DM",
+        type=float,
+        default=0.0,
+        help="Pulsar dispersion measure (in pc/cm^3).",
+    )
+
+    obs_group.add_argument(
+        "-f",
+        "--freq",
+        metavar="FREQ",
+        type=float,
+        default=1.4,
+        help="Centre frequency of central channel (in GHz).",
+    )
+
+    obs_group.add_argument(
+        "-b",
+        "--bw",
+        metavar="BW",
+        type=float,
+        default=0.256,
+        help="Observing bandwidth (in GHz).",
+    )
+
+    obs_group.add_argument(
+        "-n",
+        "--nchan",
+        metavar="NCHAN",
+        type=int,
+        default=1024,
+        help="Number of frequency channels across the bandwidth.",
+    )
+
+    obs_group.add_argument(
+        "-r",
+        "--native_dt",
+        metavar="NATIVE_TIME_RES",
+        type=float,
+        default=100.0,
+        help="Native time resolution of output data from back-end "
+        "(pre-folding), in microseconds.",
+    )
+
+    # Option group specifying configuration of deconvolution, and how to
+    # perform it (i.e. to search or not)
+    clean_group = parser.add_argument_group("Deconvolution options")
+    tau_group = clean_group.add_mutually_exclusive_group(required=True)
+    tau_group.add_argument(
+        "-t",
+        "--tau",
+        metavar="tau",
+        type=float,
+        default=None,
+        help="Nominal pulse broadening time scale to use when deconvolving "
+        "profile (in ms)",
+    )
+
+    tau_group.add_argument(
+        "-s",
+        "--search",
+        metavar=("MIN", "MAX", "STEP_SIZE"),
+        nargs=3,
+        type=float,
+        default=None,
+        help="Pulse broadening time scale search parameters: "
+        "minimum tau (in ms), maximum tau (in ms), step (in ms)",
+    )
+
+    clean_group.add_argument(
+        "-k",
+        "--kernel",
+        metavar="pbf",
+        default="thin",
+        choices=KernelRegistry.choices(),
+        help="The type of PBF kernel to use during the deconvolution."
+        "A '_exp' suffix implies a modified PBF that asymptotes to a "
+        "thin-screen approximation at large times.",
+    )
+
+    clean_group.add_argument(
+        "--no-periodic-kernel",
+        action="store_true",
+        help="Use a single-period PBF instead of wrapping it around the "
+        "pulse period (the default, since pulse profiles are cyclic).",
+    )
+
+    clean_group.add_argument(
+        "-o",
+        "--onpulse",
+        metavar="'START END[,START END...]', 'auto' or 'spline'",
+        type=str,
+        default="auto",
+        help="""Boundaries of the on-pulse region. Format as 'START END', or 
+        if set to 'auto', will automatically compute on- and off-pulse 
+        regions from the quietest sliding window, or 'spline' to define
+        them from a whiteness-optimised spline fit to the profile. The profile is cyclic, so START may be larger than END
+        to wrap through the end of the profile (e.g. '900 100'). Multiple
+        ranges can be given as a comma-separated list (e.g. 
+        '100 200,400 450').""",
+    )
+
+    clean_group.add_argument(
+        "--thresh",
+        metavar="sigma",
+        type=float,
+        default=3.0,
+        help="On-pulse data threshold (units of off-pulse rms noise) to "
+        "stop cleaning.",
+    )
+
+    clean_group.add_argument(
+        "-g",
+        "--gain",
+        metavar="gain",
+        type=float,
+        default=0.01,
+        help="Loop gain (scaling factor << 1) used to weight component "
+        "subtraction. Values around 0.01 are empirically good.",
+    )
+
+    clean_group.add_argument(
+        "--iterlim",
+        metavar="N",
+        type=int,
+        default=100000,
+        help="Limit the number of iterations for each trial value, regardless "
+        "of convergence factors.",
+    )
+
+    clean_group.add_argument(
+        "--component-scaling",
+        choices=("gain", "rms"),
+        default="gain",
+        help="How the amount subtracted per CLEAN iteration is set: 'gain' "
+        "subtracts gain x the current residual peak (classic CLEAN); 'rms' "
+        "subtracts a fixed amount scaled to the off-pulse rms (the previous "
+        "behaviour: fewer iterations, but it over-subtracts at large "
+        "N/tau).",
+    )
+
+    clean_group.add_argument(
+        "--cc-window",
+        metavar="WINDOW",
+        type=str,
+        default=None,
+        help="Restrict where clean components may be placed. One of "
+        "'onpulse'/'on', 'offpulse'/'off', 'all'/'total', or a "
+        "comma-separated list of 'START-END' bin ranges (end-exclusive), "
+        "e.g. '100-200,400-450'. A range with START > END wraps through the "
+        "end of the profile (e.g. '900-100'). Defaults to no restriction.",
+    )
+
+    clean_group.add_argument(
+        "--ncpus",
+        type=int,
+        default=mp.cpu_count(),
+        help="Number of CPUs to use for parallel trial deconvolution. "
+        "Defaults to all available cores.",
+    )
+
+    clean_group.add_argument(
+        "--fast-response",
+        action="store_true",
+        default=False,
+        help="Use a fast (delta function) instrumental response during "
+        "deconvolution instead of modelling DM smearing/sampling effects.",
+    )
+
+    clean_group.add_argument(
+        "--fom-weights",
+        metavar="NAME=WEIGHT[,NAME=WEIGHT...]",
+        type=_parse_fom_weights,
+        default=None,
+        help="Override the default figure-of-merit weights used to select "
+        "the best tau from a search. Comma-separated NAME=WEIGHT pairs "
+        f"(names: {', '.join(_VALID_FOM_NAMES)}), e.g. "
+        "'f_r=1.0,gamma=0.2'. Weights must be floats in [0, 1]; 0 excludes "
+        "a FOM. FOMs not mentioned keep their default weight (defaults: "
+        + ", ".join(f"{k}={v:g}" for k, v in DEFAULT_FOM_WEIGHTS.items())
+        + "). 'onset' is the over-subtraction onset of f_r.",
+    )
+
+    other_group = parser.add_argument_group("Other options")
+    other_group.add_argument(
+        "--nowrite",
+        action="store_true",
+        default=False,
+        help="Do not write reconstructed profiles or clean components disk.",
+    )
+
+    other_group.add_argument(
+        "--noplot_r",
+        action="store_true",
+        default=False,
+        help="Do not produce reconstruction or residual plots.",
+    )
+
+    other_group.add_argument(
+        "--noplot_f",
+        action="store_true",
+        default=False,
+        help="Do not produce figure-of-merit plots.",
+    )
+
+    other_group.add_argument(
+        "--truth",
+        type=float,
+        default=None,
+        help="Truth value (for debugging).",
+    )
+
+    args = parser.parse_args()
+
+    execute_tauclean(args)
+
+
+def execute_tauclean(args):
+    # Load the data (assumes single column, 1 bin per line)
+    data = np.loadtxt(args.profile)
+    nbins = len(data)
+
+    # Check tau values and adjust if necessary
+    if args.tau is None:
+        tau_min = args.search[0]
+        tau_max = args.search[1]
+        step = args.search[2]
+
+        if tau_max <= tau_min:
+            logger.error("Maximum tau is <= minimum tau")
+            sys.exit()
+        elif tau_min <= 0:
+            logger.error("Minimum tau is <= 0 ms")
+            sys.exit()
+        elif step <= 0:
+            logger.error("Step size must be >= 0 ms")
+            sys.exit()
+        else:
+            taus = np.arange(tau_min, tau_max + step, step)
+    else:
+        taus = [args.tau]
+    ntaus = len(taus)
+    if ntaus > 1:
+        logger.info(
+            "Will search %s scattering time scales, %s-%s ms, inclusive",
+            ntaus,
+            tau_min,
+            tau_max,
+        )
+    logger.info("Loop gain factor = %s", args.gain)
+
+    chan_bw = args.bw / args.nchan
+    chan_cntr_low = args.freq - args.bw / 2
+    chan_ledge_lo = chan_cntr_low - chan_bw / 2
+    chan_ledge_hi = chan_cntr_low + chan_bw / 2
+    dm_smear_width = dm_delay(args.dm, chan_ledge_lo, chan_ledge_hi)  # in ms
+    prof_bin_width = args.period / nbins  # in ms
+    backend_dt_width = args.native_dt / 1000  # in ms
+    post_dt_width = 0  # in ms
+
+    logger.info("Native profile time resolution: %g ms", prof_bin_width)
+    if not args.coherent:
+        logger.info("DM smearing within lowest channel: %g ms", dm_smear_width)
+
+    inst_resp_fn, inst_resp_width = get_instrumental_response(
+        data,
+        args.period,
+        r_dm_width=dm_smear_width,
+        r_pb_width=prof_bin_width,
+        r_av_width=backend_dt_width,
+        r_pd_width=post_dt_width,
+        fast=args.fast_response,
+    )
+    restoring_fn = get_restoring_function(data, args.period, inst_resp_width)
+
+    logger.info(
+        "Effective instrumental response width: %g ms", inst_resp_width
+    )
+    logger.info("Restoring function (Gaussian) width: %g ms", inst_resp_width)
+
+    kernel = get_kernel(args.kernel, periodic=not args.no_periodic_kernel)
+
+    # Setup for the deconvolution (maybe distributed over multiple processes)
+    clean_kwargs = {
+        "period": args.period,
+        "gain": args.gain,
+        "kernel": kernel,
+        "iter_limit": args.iterlim,
+        "threshold": args.thresh,
+        "inst_resp_func": inst_resp_fn,
+        "rest_func": restoring_fn,
+        "onpulse_estimator": args.onpulse,
+        "component_window": args.cc_window,
+        "component_scaling": args.component_scaling,
+    }
+
+    # Create a master list that will contain the output for each trial
+    result_list = []
+
+    # Define a small callback function that simply appends output from
+    # Pool workers to "master" list
+    def log_results(worker_results):
+        logger.debug("Finished work for tau=%s", worker_results.tau)
+        result_list.append(worker_results)
+
+    logger.info("Starting deconvolution cycles...")
+    # Create worker pool, where the number of workers is given by the user,
+    # or based on the number of CPUs available
+    logger.debug("Creating a pool of %s workers", args.ncpus)
+    with mp.Pool(processes=args.ncpus) as pool:
+        for tau in taus:
+            logger.debug("Started async. job for tau=%g ms", tau)
+            pool.apply_async(
+                clean, (data, tau), clean_kwargs, callback=log_results
+            )
+        pool.close()
+        pool.join()
+    logger.debug("Worker pool closed.")
+
+    # Sort the results based on the trial value of tau
+    logger.info("Done. Sorting output...")
+    sorted_results = sorted(result_list, key=lambda r: r.tau)
+
+    logger.info("Attempting to determine best tau from figures-of-merit...")
+    if ntaus > 1:
+        tau_estimate = tau_search_analyzer.estimate_best_tau(
+            sorted_results, fom_weights=args.fom_weights
+        )
+        best = tau_estimate.best_tau
+        err = tau_estimate.uncertainty
+        if not np.isfinite(err):
+            logger.warning(
+                "Undefined uncertainty. "
+                "Review figures of merit - perhaps adjust your search bounds?"
+            )
+        if err > best:
+            logger.warning(
+                "Uncertainty is larger than nominal value. "
+                "Review figures of merit - perhaps adjust your search bounds?"
+            )
+    else:
+        fom_set = sorted_results[0].figures_of_merit
+        logger.info("f_r ~ positivity: %s", fom_set.positivity)
+        logger.info("gamma ~ skewnesss: %s", fom_set.skewness)
+        logger.info("f_c = (f_r + gamma)/2: %s", fom_set.combined)
+        logger.info(
+            "nf ~ consistence: %s (%s%%)",
+            fom_set.consistence,
+            100 * fom_set.consistence / sorted_results[0].nbins_on,
+        )
+        single_snr = sorted_results[0].snr
+        if single_snr is not None:
+            log_snr = logger.info if single_snr.trusted else logger.warning
+            log_snr("%s. %s", single_snr.summary(), single_snr.note())
+
+    # Make all of the diagnostic plots and write relevant files to disk
+    if not args.noplot_f and len(taus) > 1:
+        logger.info("Plotting figures of merit...")
+        plotting.plot_figures_of_merit(
+            sorted_results,
+            true_tau=args.truth,
+            best_tau=best,
+            best_tau_err=err,
+        )
+
+    if not args.noplot_r:
+        logger.info("Plotting instrumental response...")
+        try:
+            plot_resp, plot_resp_width, plot_resp_components = (
+                get_instrumental_response(
+                    data,
+                    args.period,
+                    r_dm_width=dm_smear_width,
+                    r_pb_width=prof_bin_width,
+                    r_av_width=backend_dt_width,
+                    r_pd_width=post_dt_width,
+                    return_components=True,
+                )
+            )
+            plotting.plot_instrumental_response(
+                plot_resp,
+                plot_resp_width,
+                args.period,
+                components=plot_resp_components,
+                restoring_func=restoring_fn,
+                restoring_width=inst_resp_width,
+            )
+        except ValueError as e:
+            logger.warning("Could not plot instrumental response: %s", e)
+
+        logger.info("Plotting clean residuals...")
+        plotting.plot_clean_residuals(data, sorted_results, period=args.period)
+
+        logger.info("Plotting clean components...")
+        plotting.plot_clean_components(sorted_results, period=args.period)
+
+        logger.info("Plotting profile reconstruction...")
+        plotting.plot_reconstruction(sorted_results, data, period=args.period)
+
+        logger.info("Done plotting reconstruction.")
+
+    if not args.nowrite:
+        logger.debug(
+            "Writing output products (reconstruction + clean component list"
+        )
+        plotting.write_output(sorted_results)
+
+
+if __name__ == "__main__":
+    main()

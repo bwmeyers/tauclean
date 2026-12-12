@@ -11,7 +11,89 @@ This module contains the functionality required by the 'tauclean' and 'simulate'
 """
 
 __author__ = "Bradley W. Meyers"
-__version__ = "1.0.0"
+
+try:
+    from tauclean._version import __version__
+except ImportError:
+    __version__ = "0.0.0.dev0"
+
+from .clean_api import clean
+from .cleaner import Cleaner, CleanResult
+from .components import ComponentHistory, SubtractedComponent
+from .fom import (
+    DEFAULT_FOM_WEIGHTS,
+    LEGACY_FOM_WEIGHTS,
+    FigureOfMeritEvaluator,
+    FigureOfMeritSeries,
+    FigureOfMeritSet,
+    TauEstimate,
+    TauSearchAnalyzer,
+    oversubtraction_onset,
+    positivity_null_expectation,
+)
+from .kernels import Kernel, KernelRegistry, get_kernel
+from .noise import (
+    AutoWindowNoiseEstimator,
+    NoiseEstimator,
+    NoiseStats,
+    SplineWhitenessNoiseEstimator,
+    UserDefinedOnPulseNoiseEstimator,
+)
+from .profile import ProfileData
+from .snr import (
+    SNR_MARGINAL,
+    SNR_RELIABLE,
+    SnrEstimate,
+    classify_snr,
+    estimate_snr,
+)
+from .response import (
+    ResponseComponent,
+    dm_delay,
+    gaussian,
+    get_instrumental_response,
+    get_restoring_function,
+    reconstruct,
+)
+
+__all__ = [
+    "DEFAULT_FOM_WEIGHTS",
+    "LEGACY_FOM_WEIGHTS",
+    "oversubtraction_onset",
+    "positivity_null_expectation",
+    "AutoWindowNoiseEstimator",
+    "CleanResult",
+    "Cleaner",
+    "ComponentHistory",
+    "FigureOfMeritEvaluator",
+    "FigureOfMeritSeries",
+    "FigureOfMeritSet",
+    "Kernel",
+    "KernelRegistry",
+    "NoiseEstimator",
+    "NoiseStats",
+    "ProfileData",
+    "ResponseComponent",
+    "SNR_MARGINAL",
+    "SNR_RELIABLE",
+    "SnrEstimate",
+    "SplineWhitenessNoiseEstimator",
+    "SubtractedComponent",
+    "TauEstimate",
+    "TauSearchAnalyzer",
+    "UserDefinedOnPulseNoiseEstimator",
+    "__version__",
+    "classify_snr",
+    "clean",
+    "dm_delay",
+    "estimate_snr",
+    "gaussian",
+    "get_instrumental_response",
+    "get_kernel",
+    "get_restoring_function",
+    "reconstruct",
+]
+
 __citation__ = """
 If you make use of this tauclean implementation, please cite the following paper as appropriate:
 
