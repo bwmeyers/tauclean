@@ -74,10 +74,6 @@ line-length = 79
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["notebooks"]  # for the experiments package
-markers = [
-    "slow: long-running benchmark tests (enable with --run-slow)",
-]
 addopts = [
     "-ra",
     "--strict-config",

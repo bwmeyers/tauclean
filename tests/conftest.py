@@ -134,22 +134,3 @@ def serial_pool(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("tauclean.scripts.cli_tauclean.mp.Pool", Pool)
 
-
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--run-slow",
-        action="store_true",
-        default=False,
-        help="run long benchmark tests marked 'slow'",
-    )
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    if config.getoption("--run-slow"):
-        return
-    skip = pytest.mark.skip(reason="slow benchmark; use --run-slow")
-    for item in items:
-        if "slow" in item.keywords:
-            item.add_marker(skip)
