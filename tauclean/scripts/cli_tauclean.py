@@ -451,6 +451,10 @@ def execute_tauclean(args):
             fom_set.consistence,
             100 * fom_set.consistence / sorted_results[0].nbins_on,
         )
+        single_snr = sorted_results[0].snr
+        if single_snr is not None:
+            log_snr = logger.info if single_snr.trusted else logger.warning
+            log_snr("%s. %s", single_snr.summary(), single_snr.note())
 
     # Make all of the diagnostic plots and write relevant files to disk
     if not args.noplot_f and len(taus) > 1:

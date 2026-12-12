@@ -23,6 +23,7 @@ from .noise import (
 )
 from .profile import ProfileData
 from .response import gaussian, reconstruct
+from .snr import SnrEstimate, estimate_snr
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -68,6 +69,7 @@ class CleanResult:
     figures_of_merit: FigureOfMeritSet
     component_history: ComponentHistory | None = None
     periodic_kernel: bool = True
+    snr: SnrEstimate | None = None
 
     @property
     def nf(self) -> int:
@@ -380,6 +382,11 @@ class Cleaner:
             figures_of_merit=figures_of_merit,
             component_history=component_history,
             periodic_kernel=self.kernel.periodic,
+            snr=estimate_snr(
+                profile_data.baseline_corrected,
+                init_off_rms,
+                len(off_pulse_bins),
+            ),
         )
 
 

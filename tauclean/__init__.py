@@ -40,6 +40,13 @@ from .noise import (
     UserDefinedOnPulseNoiseEstimator,
 )
 from .profile import ProfileData
+from .snr import (
+    SNR_MARGINAL,
+    SNR_RELIABLE,
+    SnrEstimate,
+    classify_snr,
+    estimate_snr,
+)
 from .response import (
     ResponseComponent,
     dm_delay,
@@ -67,14 +74,19 @@ __all__ = [
     "NoiseStats",
     "ProfileData",
     "ResponseComponent",
+    "SNR_MARGINAL",
+    "SNR_RELIABLE",
+    "SnrEstimate",
     "SplineWhitenessNoiseEstimator",
     "SubtractedComponent",
     "TauEstimate",
     "TauSearchAnalyzer",
     "UserDefinedOnPulseNoiseEstimator",
     "__version__",
+    "classify_snr",
     "clean",
     "dm_delay",
+    "estimate_snr",
     "gaussian",
     "get_instrumental_response",
     "get_kernel",

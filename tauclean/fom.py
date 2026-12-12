@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy.signal import find_peaks, savgol_filter
 from scipy.stats import norm
 
 from .circular import bin_grid
+from .snr import SnrEstimate
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,10 @@ class TauEstimate:
 
     best_tau: float
     uncertainty: float
+    #: Peak S/N of the profile, with its trust level (None if unavailable).
+    snr: SnrEstimate | None = None
+    #: Plain-language note on how far to trust ``best_tau`` given the S/N.
+    reliability: str | None = None
 
 
 @dataclass(frozen=True)
@@ -607,7 +612,9 @@ class TauSearchAnalyzer:
             self.logger.warning(
                 "No figure of merit with non-zero weight gave a tau estimate."
             )
-            return TauEstimate(best_tau=np.nan, uncertainty=np.nan)
+            return self._with_reliability(
+                TauEstimate(best_tau=np.nan, uncertainty=np.nan), results
+            )
 
         fom_wt_mean_tau = np.average(fom_tau_estimates, weights=weights)
         fom_wt_std_tau = np.sqrt(
@@ -627,6 +634,24 @@ class TauSearchAnalyzer:
             fom_wt_mean_tau,
             wt_err,
         )
-        return TauEstimate(
-            best_tau=float(fom_wt_mean_tau), uncertainty=float(wt_err)
+        return self._with_reliability(
+            TauEstimate(
+                best_tau=float(fom_wt_mean_tau), uncertainty=float(wt_err)
+            ),
+            results,
         )
+
+    def _with_reliability(self, estimate: TauEstimate, results) -> TauEstimate:
+        """Attach the profile S/N and a trust note, and log them."""
+        snr = getattr(results[0], "snr", None) if len(results) else None
+        if snr is None:
+            return estimate
+        profile = getattr(results[0], "profile_data", None)
+        note = snr.note(
+            tau=estimate.best_tau,
+            bin_width=getattr(profile, "bin_width", None),
+            period=getattr(profile, "period", None),
+        )
+        log = self.logger.info if snr.trusted else self.logger.warning
+        log("%s. %s", snr.summary(), note)
+        return replace(estimate, snr=snr, reliability=note)

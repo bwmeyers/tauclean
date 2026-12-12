@@ -28,6 +28,20 @@ logger.addHandler(ch)
 
 tau_search_analyzer = TauSearchAnalyzer(logger=logger)
 
+_SNR_COLORS = {
+    "reliable": "tab:green",
+    "marginal": "darkorange",
+    "unreliable": "tab:red",
+    "unknown": "tab:gray",
+}
+
+
+def _snr_text_and_color(snr):
+    """Annotation text and colour for an SnrEstimate (None if absent)."""
+    if snr is None:
+        return None, None
+    return snr.summary(), _SNR_COLORS[snr.level]
+
 
 def plot_figures_of_merit(
     results: list[CleanResult], true_tau=None, best_tau=None, best_tau_err=None
@@ -212,7 +226,26 @@ def plot_figures_of_merit(
     title = "Figures of Merit summary"
     if best_tau is not None and best_tau_err is not None:
         title += f" :: best fit tau = ${best_tau:g} \\pm {best_tau_err:g}$ ms"
-    axs.flatten()[1].set_title(title, fontsize=16, pad=10)
+    snr_text, snr_color = _snr_text_and_color(
+        getattr(results[0], "snr", None) if results else None
+    )
+    if snr_text is not None:
+        title += "\n"
+    axs.flatten()[1].set_title(
+        title, fontsize=16, pad=10 if snr_text is None else 26
+    )
+    if snr_text is not None:
+        axs.flatten()[1].text(
+            0.5,
+            1.02,
+            snr_text,
+            transform=axs.flatten()[1].transAxes,
+            ha="center",
+            va="bottom",
+            fontsize=13,
+            color=snr_color,
+            fontweight="bold",
+        )
     axs.flatten()[0].legend()
 
     plt.subplots_adjust(hspace=0.05, wspace=0.4)
@@ -433,6 +466,21 @@ def plot_reconstruction(results: list[CleanResult], original, period=100.0):
         ax.set_xlabel("Time (ms)", fontsize=15)
         ax.set_ylabel("Intensity", fontsize=15)
         ax.set_title(rf"Profile reconstruction for $\rm \tau = {t:g}\ ms$")
+        snr_text, snr_color = _snr_text_and_color(
+            getattr(results[i], "snr", None)
+        )
+        if snr_text is not None:
+            ax.text(
+                0.01,
+                0.97,
+                snr_text,
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontsize=14,
+                color=snr_color,
+                fontweight="bold",
+            )
         ax.legend(fontsize=15)
 
         plt.savefig(
@@ -552,5 +600,10 @@ def write_output(results: list[CleanResult]):
         np.savetxt(
             f"reconstruction_{pbftype[i]}-tau{t:g}.txt",
             recon_resid[i],
-            header="Recon Residuals",
+            header="Recon Residuals"
+            + (
+                f"\n{results[i].snr.summary()}"
+                if getattr(results[i], "snr", None) is not None
+                else ""
+            ),
         )

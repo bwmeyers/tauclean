@@ -38,6 +38,7 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "noplot_f": True,
         "nowrite": True,
         "truth": None,
+        "fom_weights": None,
     }
     values.update(overrides)
     return argparse.Namespace(**values)
@@ -116,3 +117,31 @@ def test_tauclean_module_help_exits_successfully() -> None:
 
     assert completed.returncode == 0
     assert "Deconvolution options" in completed.stdout
+
+
+def test_cli_reports_the_snr_and_its_trust_level(
+    thin_profile: np.ndarray, tmp_path, serial_pool, caplog
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with caplog.at_level("INFO", logger="tauclean.scripts.cli_tauclean"):
+        execute_tauclean(_args(str(profile)))
+
+    lines = [r.getMessage() for r in caplog.records if "Peak S/N" in r.getMessage()]
+    assert len(lines) == 1
+    assert "(reliable)" in lines[0]
+
+
+def test_cli_search_reports_the_snr_with_the_best_tau(
+    thin_profile: np.ndarray, tmp_path, serial_pool, caplog
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with caplog.at_level("INFO"):
+        execute_tauclean(
+            _args(str(profile), tau=None, search=[10.0, 30.0, 5.0], iterlim=50)
+        )
+
+    assert any("Peak S/N" in r.getMessage() for r in caplog.records)
