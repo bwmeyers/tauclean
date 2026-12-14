@@ -10,9 +10,9 @@ from ..clean_api import clean
 from ..fom import DEFAULT_FOM_WEIGHTS, TauSearchAnalyzer
 from ..kernels import KernelRegistry, get_kernel
 from ..response import (
-    dm_delay,
     get_instrumental_response,
     get_restoring_function,
+    response_widths,
 )
 
 # Set up the logging configuration
@@ -94,9 +94,10 @@ def main():
         "--coherent",
         action="store_true",
         default=False,
-        help="Whether the data are coherently de-dispersed (affects "
-        "calculation of effective time sampling for reconstruction). "
-        "If yes, DM and frequency options are not required.",
+        help="Whether the data are coherently de-dispersed. If so, there is "
+        "no intra-channel dispersive smearing, so the DM smearing term of "
+        "the instrumental response is zero and the DM, frequency, "
+        "bandwidth and channel options are not used.",
     )
 
     obs_group.add_argument(
@@ -105,7 +106,8 @@ def main():
         metavar="DM",
         type=float,
         default=0.0,
-        help="Pulsar dispersion measure (in pc/cm^3).",
+        help="Pulsar dispersion measure (in pc/cm^3). Sets the DM smearing "
+        "across the lowest channel (ignored with --coherent).",
     )
 
     obs_group.add_argument(
@@ -114,7 +116,7 @@ def main():
         metavar="FREQ",
         type=float,
         default=1.4,
-        help="Centre frequency of central channel (in GHz).",
+        help="Centre frequency of the observing band (in GHz).",
     )
 
     obs_group.add_argument(
@@ -132,7 +134,8 @@ def main():
         metavar="NCHAN",
         type=int,
         default=1024,
-        help="Number of frequency channels across the bandwidth.",
+        help="Number of frequency channels across the bandwidth (sets the "
+        "channel width used for the DM smearing).",
     )
 
     obs_group.add_argument(
@@ -142,7 +145,18 @@ def main():
         type=float,
         default=100.0,
         help="Native time resolution of output data from back-end "
-        "(pre-folding), in microseconds.",
+        "(pre-folding), in microseconds. Sets the backend time averaging "
+        "term (r_av) of the instrumental response; use 0 to omit it.",
+    )
+
+    obs_group.add_argument(
+        "--post_dt",
+        metavar="POST_DET_TIME",
+        type=float,
+        default=0.0,
+        help="Additional post-detection time averaging applied to the data, "
+        "in microseconds. Sets the post-detection term (r_pd) of the "
+        "instrumental response; use 0 for none.",
     )
 
     # Option group specifying configuration of deconvolution, and how to
@@ -352,27 +366,38 @@ def execute_tauclean(args):
         )
     logger.info("Loop gain factor = %s", args.gain)
 
-    chan_bw = args.bw / args.nchan
-    chan_cntr_low = args.freq - args.bw / 2
-    chan_ledge_lo = chan_cntr_low - chan_bw / 2
-    chan_ledge_hi = chan_cntr_low + chan_bw / 2
-    dm_smear_width = dm_delay(args.dm, chan_ledge_lo, chan_ledge_hi)  # in ms
-    prof_bin_width = args.period / nbins  # in ms
-    backend_dt_width = args.native_dt / 1000  # in ms
-    post_dt_width = 0  # in ms
+    # The four components of the instrumental response (all in ms)
+    try:
+        widths = response_widths(
+            args.period,
+            nbins,
+            dm=args.dm,
+            freq=args.freq,
+            bw=args.bw,
+            nchan=args.nchan,
+            native_dt_us=args.native_dt,
+            post_dt_us=args.post_dt,
+            coherent=args.coherent,
+        )
+    except ValueError as e:
+        logger.error("Invalid instrumental response settings: %s", e)
+        sys.exit(1)
 
-    logger.info("Native profile time resolution: %g ms", prof_bin_width)
-    if not args.coherent:
-        logger.info("DM smearing within lowest channel: %g ms", dm_smear_width)
+    logger.info("Native profile time resolution: %g ms", widths["r_pb_width"])
+    if args.coherent:
+        logger.info("Coherently dedispersed: no intra-channel DM smearing")
+    else:
+        logger.info(
+            "DM smearing within lowest channel: %g ms", widths["r_dm_width"]
+        )
+    logger.info("Backend time averaging: %g ms", widths["r_av_width"])
+    logger.info("Post-detection time averaging: %g ms", widths["r_pd_width"])
 
     inst_resp_fn, inst_resp_width = get_instrumental_response(
         data,
         args.period,
-        r_dm_width=dm_smear_width,
-        r_pb_width=prof_bin_width,
-        r_av_width=backend_dt_width,
-        r_pd_width=post_dt_width,
         fast=args.fast_response,
+        **widths,
     )
     restoring_fn = get_restoring_function(data, args.period, inst_resp_width)
 
@@ -473,11 +498,8 @@ def execute_tauclean(args):
                 get_instrumental_response(
                     data,
                     args.period,
-                    r_dm_width=dm_smear_width,
-                    r_pb_width=prof_bin_width,
-                    r_av_width=backend_dt_width,
-                    r_pd_width=post_dt_width,
                     return_components=True,
+                    **widths,
                 )
             )
             plotting.plot_instrumental_response(

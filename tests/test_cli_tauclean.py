@@ -24,6 +24,7 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "nchan": 1024,
         "coherent": True,
         "native_dt": 100.0,
+        "post_dt": 0.0,
         "kernel": "thin",
         "no_periodic_kernel": False,
         "onpulse": "auto",
@@ -145,3 +146,90 @@ def test_cli_search_reports_the_snr_with_the_best_tau(
         )
 
     assert any("Peak S/N" in r.getMessage() for r in caplog.records)
+
+
+def _capture_response_widths(monkeypatch) -> dict[str, float]:
+    """Record the widths the CLI passes to get_instrumental_response."""
+    import tauclean.scripts.cli_tauclean as cli
+
+    captured: dict[str, float] = {}
+    original = cli.get_instrumental_response
+
+    def spy(profile, period, **kwargs):
+        if not kwargs.get("return_components"):
+            captured.update(kwargs)
+        return original(profile, period, **kwargs)
+
+    monkeypatch.setattr(cli, "get_instrumental_response", spy)
+    return captured
+
+
+def test_response_components_are_passed_through(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch
+) -> None:
+    from tauclean.response import channel_dm_smear
+
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    captured = _capture_response_widths(monkeypatch)
+
+    execute_tauclean(
+        _args(
+            str(profile),
+            coherent=False,
+            dm=50.0,
+            freq=0.154,
+            bw=0.03072,
+            nchan=3072,
+            native_dt=200.0,
+            post_dt=300.0,
+        )
+    )
+
+    assert captured["r_dm_width"] == pytest.approx(
+        channel_dm_smear(50.0, 0.154, 0.03072, 3072)
+    )
+    assert captured["r_dm_width"] > 0
+    assert captured["r_pb_width"] == pytest.approx(500.0 / len(thin_profile))
+    assert captured["r_av_width"] == pytest.approx(0.2)
+    assert captured["r_pd_width"] == pytest.approx(0.3)
+
+
+def test_coherent_flag_removes_dm_smearing(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    captured = _capture_response_widths(monkeypatch)
+
+    execute_tauclean(_args(str(profile), coherent=True, dm=50.0))
+
+    assert captured["r_dm_width"] == 0.0
+
+
+@pytest.mark.parametrize("option", ["native_dt", "post_dt"])
+def test_negative_response_time_is_rejected(
+    thin_profile: np.ndarray, tmp_path, option: str
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with pytest.raises(SystemExit):
+        execute_tauclean(_args(str(profile), **{option: -1.0}))
+
+
+def test_post_dt_option_is_parsed(monkeypatch) -> None:
+    import tauclean.scripts.cli_tauclean as cli
+
+    seen = {}
+    monkeypatch.setattr(cli, "execute_tauclean", lambda a: seen.update(vars(a)))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["tauclean", "p.txt", "--tau", "20", "--post_dt", "250", "-r", "50"],
+    )
+
+    cli.main()
+
+    assert seen["post_dt"] == 250.0
+    assert seen["native_dt"] == 50.0
