@@ -27,10 +27,10 @@ from tauclean.circular import bin_grid
 from tauclean.clean_api import clean
 from tauclean.fom import TauSearchAnalyzer
 from tauclean.response import (
-    dm_delay,
     get_instrumental_response,
     get_restoring_function,
 )
+from tauclean.response import response_widths as tauclean_response_widths
 from tauclean.scripts.cli_simulate import (
     create_intrinsic_pulse,
     create_scattered_profile,
@@ -64,31 +64,32 @@ COMPONENT_WINDOW = "onpulse"
 
 # Observing set-up, from which the instrumental response components (as in
 # get_instrumental_response) are derived rather than set by hand:
-#   r_dm: DM smearing across the lowest channel (zero for DM = 0, i.e.
-#         coherently dedispersed data),
+#   r_dm: DM smearing across the lowest channel (zero if COHERENT),
 #   r_pb: folded profile bin width (period / nbins),
 #   r_av: backend sampling/averaging time before folding,
 #   r_pd: any additional post-detection averaging.
-DM = 0.0  # pc cm^-3
-FREQ_GHZ = 1.4
-BW_GHZ = 0.256
-NCHAN = 1024
-NATIVE_DT_US = 0.0  # backend time resolution before folding (0 = not modelled)
+COHERENT = False  # True: coherently dedispersed, no intra-channel DM smearing
+DM = 20.0  # pc cm^-3 (not used if COHERENT)
+FREQ_GHZ = 154.24e-3
+BW_GHZ = 30.72e-3
+NCHAN = 3072
+NATIVE_DT_US = 100.0  # backend time resolution before folding (0 = not modelled)
 POST_DET_MS = 0.0  # additional post-detection averaging (0 = none)
 
 
 def response_widths() -> dict[str, float]:
     """Return the instrumental response component widths in ms."""
-    chan_bw = BW_GHZ / NCHAN
-    low_centre = FREQ_GHZ - BW_GHZ / 2
-    return {
-        "r_dm_width": dm_delay(
-            DM, low_centre - chan_bw / 2, low_centre + chan_bw / 2
-        ),
-        "r_pb_width": PERIOD_MS / NBINS,
-        "r_av_width": NATIVE_DT_US / 1000.0,
-        "r_pd_width": POST_DET_MS,
-    }
+    return tauclean_response_widths(
+        PERIOD_MS,
+        NBINS,
+        dm=DM,
+        freq=FREQ_GHZ,
+        bw=BW_GHZ,
+        nchan=NCHAN,
+        native_dt_us=NATIVE_DT_US,
+        post_dt_us=POST_DET_MS * 1000.0,
+        coherent=COHERENT,
+    )
 
 
 def simulate(tau_ms: float, snr: float):
