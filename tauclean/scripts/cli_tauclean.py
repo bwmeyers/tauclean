@@ -143,10 +143,10 @@ def main():
         "--native_dt",
         metavar="NATIVE_TIME_RES",
         type=float,
-        default=100.0,
+        default=0.0,
         help="Native time resolution of output data from back-end "
         "(pre-folding), in microseconds. Sets the backend time averaging "
-        "term (r_av) of the instrumental response; use 0 to omit it.",
+        "term (r_av) of the instrumental response; 0 (default) omits it.",
     )
 
     obs_group.add_argument(
