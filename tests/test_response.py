@@ -335,3 +335,74 @@ def test_instrumental_response_wide_boxcar_is_periodic() -> None:
     assert shifted[0] > 0
     assert shifted[-1] > 0
     assert np.all(np.isfinite(response))
+
+
+def test_response_widths_derived_from_observing_setup() -> None:
+    from tauclean.response import channel_dm_smear, dm_delay, response_widths
+
+    widths = response_widths(
+        128.0,
+        512,
+        dm=50.0,
+        freq=0.154,
+        bw=0.03072,
+        nchan=3072,
+        native_dt_us=100.0,
+        post_dt_us=40.0,
+    )
+
+    lo = 0.154 - 0.03072 / 2
+    assert widths["r_dm_width"] == pytest.approx(
+        dm_delay(50.0, lo, lo + 0.03072 / 3072)
+    )
+    assert widths["r_dm_width"] == pytest.approx(
+        channel_dm_smear(50.0, 0.154, 0.03072, 3072)
+    )
+    assert widths["r_pb_width"] == pytest.approx(0.25)
+    assert widths["r_av_width"] == pytest.approx(0.1)
+    assert widths["r_pd_width"] == pytest.approx(0.04)
+
+
+def test_response_widths_coherent_has_no_dm_smearing() -> None:
+    from tauclean.response import response_widths
+
+    widths = response_widths(128.0, 512, dm=500.0, coherent=True)
+
+    assert widths["r_dm_width"] == 0.0
+    assert widths["r_pb_width"] == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"native_dt_us": -1.0},
+        {"post_dt_us": -1.0},
+        {"dm": -5.0},
+        {"post_dt_us": float("nan")},
+        {"bw": 0.0},
+        {"nchan": 0},
+        {"freq": 0.1, "bw": 0.256},
+    ],
+)
+def test_response_widths_rejects_invalid_inputs(kwargs) -> None:
+    from tauclean.response import response_widths
+
+    with pytest.raises(ValueError):
+        response_widths(128.0, 512, **kwargs)
+
+
+def test_response_widths_feed_get_instrumental_response() -> None:
+    from tauclean.response import response_widths
+
+    widths = response_widths(
+        PERIOD_MS, 256, dm=10.0, freq=1.4, bw=0.256, nchan=1024,
+        native_dt_us=50.0, post_dt_us=20.0,
+    )
+    profile = np.zeros(256)
+
+    response, width = get_instrumental_response(
+        profile, PERIOD_MS, **widths
+    )
+
+    assert response.shape == profile.shape
+    assert width > 0

@@ -49,11 +49,13 @@ from .snr import (
 )
 from .response import (
     ResponseComponent,
+    channel_dm_smear,
     dm_delay,
     gaussian,
     get_instrumental_response,
     get_restoring_function,
     reconstruct,
+    response_widths,
 )
 
 __all__ = [
@@ -84,6 +86,7 @@ __all__ = [
     "UserDefinedOnPulseNoiseEstimator",
     "__version__",
     "classify_snr",
+    "channel_dm_smear",
     "clean",
     "dm_delay",
     "estimate_snr",
@@ -92,6 +95,7 @@ __all__ = [
     "get_kernel",
     "get_restoring_function",
     "reconstruct",
+    "response_widths",
 ]
 
 __citation__ = """

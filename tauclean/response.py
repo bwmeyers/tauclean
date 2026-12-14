@@ -56,6 +56,80 @@ def dm_delay(dm: float, lo: float, hi: float) -> float:
     return k * dm * (lo ** (-2) - hi ** (-2))
 
 
+def channel_dm_smear(dm: float, freq: float, bw: float, nchan: int) -> float:
+    """Dispersive smearing (ms) across the lowest channel of the band.
+
+    ``freq`` is the centre frequency of the whole band and ``bw`` its total
+    bandwidth (both GHz), split into ``nchan`` equal channels. The lowest
+    channel spans ``freq - bw/2`` to ``freq - bw/2 + bw/nchan`` and has the
+    worst smearing.
+    """
+    chan_bw = bw / nchan
+    lo = freq - bw / 2
+    return dm_delay(dm, lo, lo + chan_bw)
+
+
+def response_widths(
+    period: float,
+    nbins: int,
+    dm: float = 0.0,
+    freq: float = 1.4,
+    bw: float = 0.256,
+    nchan: int = 1024,
+    native_dt_us: float = 0.0,
+    post_dt_us: float = 0.0,
+    coherent: bool = False,
+) -> dict[str, float]:
+    """Derive the instrumental response component widths (ms).
+
+    The returned keys match the width arguments of
+    :func:`get_instrumental_response`, so the result can be passed as
+    ``get_instrumental_response(profile, period, **widths)``.
+
+    * ``r_dm_width``: dispersive smearing across the lowest channel, from
+      ``dm``, ``freq``, ``bw`` and ``nchan``. Zero if ``coherent``, since
+      coherent dedispersion removes intra-channel smearing.
+    * ``r_pb_width``: folded profile bin width, ``period / nbins``.
+    * ``r_av_width``: backend time averaging before folding (``native_dt_us``,
+      microseconds).
+    * ``r_pd_width``: any additional post-detection averaging
+      (``post_dt_us``, microseconds).
+
+    :raises ValueError: if an input is non-finite or a width would be negative.
+    """
+    for name, value in (
+        ("period", period),
+        ("dm", dm),
+        ("freq", freq),
+        ("bw", bw),
+        ("native_dt_us", native_dt_us),
+        ("post_dt_us", post_dt_us),
+    ):
+        if not np.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value}")
+    if period <= 0 or nbins <= 0:
+        raise ValueError("period and nbins must be positive")
+    if native_dt_us < 0 or post_dt_us < 0:
+        raise ValueError("native_dt_us and post_dt_us must be >= 0")
+    if dm < 0:
+        raise ValueError("dm must be >= 0")
+
+    if coherent:
+        dm_width = 0.0
+    else:
+        if bw <= 0 or nchan <= 0 or freq - bw / 2 <= 0:
+            raise ValueError(
+                "freq, bw and nchan must describe a band above 0 GHz"
+            )
+        dm_width = channel_dm_smear(dm, freq, bw, nchan)
+    return {
+        "r_dm_width": float(dm_width),
+        "r_pb_width": float(period / nbins),
+        "r_av_width": float(native_dt_us) / 1000.0,
+        "r_pd_width": float(post_dt_us) / 1000.0,
+    }
+
+
 def get_instrumental_response(
     profile: np.ndarray,
     pulse_period: float,
