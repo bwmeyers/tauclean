@@ -70,6 +70,10 @@ where now the code will trial tau values from 15 ms to 25 ms in steps of 1 ms, p
 determine which of the trial values are a better representation of the data. `tauclean` will invoke multiple processes
 (with the `multiprocessing` module) when searching.
 
+Trial values smaller than two profile bins (`period / nbins`) cannot be resolved and can throw the best-tau estimate
+far off, so `tauclean` warns and raises the search minimum to that limit (and refuses a search that lies entirely below
+it). A single `-t` below the limit only produces a warning.
+
 ## Credit
 
 If you made use of `tauclean` for your research, please give credit by
