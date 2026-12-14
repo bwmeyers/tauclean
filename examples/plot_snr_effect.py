@@ -26,7 +26,7 @@ import numpy as np
 
 from tauclean.circular import bin_grid
 from tauclean.clean_api import clean
-from tauclean.fom import TauSearchAnalyzer
+from tauclean.fom import TauSearchAnalyzer, min_search_tau
 from tauclean.response import (
     get_instrumental_response,
     get_restoring_function,
@@ -50,8 +50,10 @@ PULSE_CENTRE = NBINS // 4  # bin 128
 PULSE_WIDTH = 3.0  # std. dev. in bins
 SEED = 12345
 
-# Trial taus for the search, as fractions of the true tau.
-SEARCH_FRACTIONS = np.linspace(0.5, 2.0, 31)
+# Trial taus (ms) for the search: one log-spaced grid shared by every case, so
+# the search does not depend on the true tau (about 8% steps). It starts at the
+# smallest resolvable tau, which tauclean enforces for its own searches.
+SEARCH_TAUS_MS = np.geomspace(min_search_tau(PERIOD_MS, NBINS), 40.0, 61)
 # Matches the tauclean CLI default iteration limit.
 ITER_LIMIT = 100000
 
@@ -147,7 +149,7 @@ def run_grid(processes: int | None = None):
             intr, obs = simulate(tau, snr)
             intrinsic = intr
             observed[i, j] = obs
-            for trial in tau * SEARCH_FRACTIONS:
+            for trial in SEARCH_TAUS_MS:
                 jobs.append(((i, j), obs, float(trial)))
 
     with Pool(processes) as pool:
