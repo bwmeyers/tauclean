@@ -27,6 +27,7 @@ from tauclean.circular import bin_grid
 from tauclean.clean_api import clean
 from tauclean.fom import TauSearchAnalyzer
 from tauclean.response import (
+    dm_delay,
     get_instrumental_response,
     get_restoring_function,
 )
@@ -57,14 +58,37 @@ ITER_LIMIT = 100000
 # sliding window) or "spline" (whiteness-optimised spline fit).
 NOISE_ESTIMATOR = "spline"
 
-# Instrumental response components (ms), as in get_instrumental_response:
-# DM smearing, profile bin width, backend averaging, post-detection.
-# Coherently dedispersed data have no DM smearing. The profile bin width is
-# the simulation's restoring width. Zero disables a component.
-DM_WIDTH_MS = 0.0
-PB_WIDTH_MS = DT_MS
-AV_WIDTH_MS = 0.0
-PD_WIDTH_MS = 0.0
+# Where CLEAN components may be placed: None (anywhere), "onpulse",
+# "offpulse", "all", or "START-END[,START-END...]" bin ranges.
+COMPONENT_WINDOW = "onpulse"
+
+# Observing set-up, from which the instrumental response components (as in
+# get_instrumental_response) are derived rather than set by hand:
+#   r_dm: DM smearing across the lowest channel (zero for DM = 0, i.e.
+#         coherently dedispersed data),
+#   r_pb: folded profile bin width (period / nbins),
+#   r_av: backend sampling/averaging time before folding,
+#   r_pd: any additional post-detection averaging.
+DM = 0.0  # pc cm^-3
+FREQ_GHZ = 1.4
+BW_GHZ = 0.256
+NCHAN = 1024
+NATIVE_DT_US = 0.0  # backend time resolution before folding (0 = not modelled)
+POST_DET_MS = 0.0  # additional post-detection averaging (0 = none)
+
+
+def response_widths() -> dict[str, float]:
+    """Return the instrumental response component widths in ms."""
+    chan_bw = BW_GHZ / NCHAN
+    low_centre = FREQ_GHZ - BW_GHZ / 2
+    return {
+        "r_dm_width": dm_delay(
+            DM, low_centre - chan_bw / 2, low_centre + chan_bw / 2
+        ),
+        "r_pb_width": PERIOD_MS / NBINS,
+        "r_av_width": NATIVE_DT_US / 1000.0,
+        "r_pd_width": POST_DET_MS,
+    }
 
 
 def simulate(tau_ms: float, snr: float):
@@ -76,7 +100,9 @@ def simulate(tau_ms: float, snr: float):
     _, _, observed = create_scattered_profile(
         intrinsic,
         tau_ms,
-        rest_width=DT_MS,  # coherently dedispersed, so only the bin width
+        # The simulated smoothing is a Gaussian whose width is the quadrature
+        # sum of the response components, as in the ``simulate`` CLI.
+        rest_width=float(np.sqrt(sum(w**2 for w in response_widths().values()))),
         pbftype=PBF,
         period=PERIOD_MS,
         snr=snr,
@@ -88,10 +114,7 @@ def _clean_trial(profile: np.ndarray, tau: float):
     inst_resp, inst_width = get_instrumental_response(
         profile,
         PERIOD_MS,
-        r_dm_width=DM_WIDTH_MS,
-        r_pb_width=PB_WIDTH_MS,
-        r_av_width=AV_WIDTH_MS,
-        r_pd_width=PD_WIDTH_MS,
+        **response_widths(),
     )
     rest_func = get_restoring_function(profile, PERIOD_MS, inst_width)
     return clean(
@@ -103,6 +126,7 @@ def _clean_trial(profile: np.ndarray, tau: float):
         inst_resp_func=inst_resp,
         rest_func=rest_func,
         onpulse_estimator=NOISE_ESTIMATOR,
+        component_window=COMPONENT_WINDOW,
     )
 
 
