@@ -8,7 +8,7 @@ from scipy.integrate import simpson as simps
 
 from ..circular import bin_grid, circ_convolve
 from ..kernels import KernelRegistry, get_kernel
-from ..response import dm_delay, gaussian
+from ..response import gaussian, response_widths
 
 logger = logging.getLogger(__name__)
 # Set the seed for numpy's random functions so that the same result can be
@@ -359,6 +359,20 @@ def main():
         "--nchan", type=int, default=1024, help="number of frequency channels"
     )
     parser.add_argument(
+        "--native_dt",
+        type=float,
+        default=0.0,
+        help="backend time averaging before folding, in microseconds "
+        "(0 = not included in the smoothing of the simulated profile)",
+    )
+    parser.add_argument(
+        "--post_dt",
+        type=float,
+        default=0.0,
+        help="additional post-detection time averaging, in microseconds "
+        "(0 = none)",
+    )
+    parser.add_argument(
         "-s", type=float, default=500.0, help="Desired signal-to-noise ratio"
     )
     parser.add_argument(
@@ -403,23 +417,27 @@ def main():
         )
         args.a = [args.a[0]]
 
-    time_sample = args.p / args.n
-    logger.info("Time sample: %g ms", time_sample)
-    # Figure out the dispersion smearing in the worst case (i.e. in the lowest channel), and then determine the
-    # nominal width of the restoring function
-    chan_bw = args.bw / args.nchan
-
-    logger.debug("Frequency channel size: %g MHz", chan_bw * 1000)
-    lochan = args.freq - (args.bw / 2)
-    hichan = lochan + chan_bw
-
-    logger.debug(
-        "Lowest channel edges: %g-%g MHz", lochan * 1000, hichan * 1000
+    # The instrumental response components. The simulated data are smoothed by
+    # a Gaussian whose width is their quadrature sum (the DM smearing is
+    # that of the lowest, i.e. worst, channel).
+    widths = response_widths(
+        args.p,
+        args.n,
+        dm=args.dm,
+        freq=args.freq,
+        bw=args.bw,
+        nchan=args.nchan,
+        native_dt_us=args.native_dt,
+        post_dt_us=args.post_dt,
     )
-    dmdelay = dm_delay(args.dm, lochan, hichan)
-    logger.info("Dispersion smearing in lowest channel: %g ms", dmdelay)
+    logger.info("Time sample: %g ms", widths["r_pb_width"])
+    logger.info(
+        "Dispersion smearing in lowest channel: %g ms", widths["r_dm_width"]
+    )
+    logger.info("Backend time averaging: %g ms", widths["r_av_width"])
+    logger.info("Post-detection time averaging: %g ms", widths["r_pd_width"])
 
-    restoring_width = np.sqrt(time_sample**2 + dmdelay**2)
+    restoring_width = np.sqrt(sum(w**2 for w in widths.values()))
     logger.info("Restoring function width: %g ms", restoring_width)
 
     i = create_intrinsic_pulse(args.m, args.w, args.a, nbins=args.n)
