@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 from multiprocessing import Pool
+from pathlib import Path
 
 import matplotlib
 
@@ -40,7 +41,7 @@ NBINS = 512
 PERIOD_MS = 128.0
 DT_MS = PERIOD_MS / NBINS  # 0.25 ms
 
-TAU_OVER_DT = (4, 8, 32, 64)
+TAU_OVER_DT = (4, 8, 16, 32, 64)
 TAU_MS = tuple(n * DT_MS for n in TAU_OVER_DT)  # 1, 2, 8, 16 ms
 SNRS = (10, 20, 50, 100)
 
@@ -167,27 +168,95 @@ def run_grid(processes: int | None = None):
     return intrinsic, observed, grouped, estimates
 
 
-def plot(intrinsic, observed, grouped, estimates, out_path: str) -> None:
-    x = bin_grid(NBINS, PERIOD_MS)
-    fig, axes = plt.subplots(
+def _best_result(grouped, estimates, i, j):
+    """Return the grid trial closest to the chosen best tau for one case."""
+    est = estimates[i, j]
+    return min(grouped[i, j], key=lambda r: abs(r.tau - est.best_tau))
+
+
+def _new_grid():
+    return plt.subplots(
         len(TAU_MS),
         len(SNRS),
         figsize=(3.2 * len(SNRS), 2.6 * len(TAU_MS)),
         sharex=True,
     )
 
-    for i, tau in enumerate(TAU_MS):
-        for j, snr in enumerate(SNRS):
+
+def _shade_regions(ax, x, result) -> None:
+    """Shade the on-pulse and off-pulse bins CLEAN used for this result."""
+    for bins, colour, alpha, label in (
+        (result.on_bins, "C1", 0.15, "on-pulse"),
+        (result.off_bins, "C0", 0.10, "off-pulse"),
+    ):
+        mask = np.zeros(NBINS, dtype=bool)
+        mask[bins] = True
+        ax.fill_between(
+            x,
+            0,
+            1,
+            where=mask,
+            transform=ax.get_xaxis_transform(),
+            color=colour,
+            alpha=alpha,
+            lw=0,
+            label=label,
+        )
+    ax.set_xlim(0, PERIOD_MS)
+
+
+def _label_panel(ax, i: int, j: int, est) -> None:
+    """Add the tau estimate, row/column labels and axis labels."""
+    if np.isfinite(est.uncertainty):
+        tau_txt = (
+            rf"$\hat\tau$ = {est.best_tau:.2f} "
+            rf"$\pm$ {est.uncertainty:.2f} ms"
+        )
+    else:
+        tau_txt = rf"$\hat\tau$ = {est.best_tau:.2f} ms"
+    ax.text(
+        0.96,
+        0.96,
+        tau_txt,
+        transform=ax.transAxes,
+        ha="right",
+        va="top",
+        fontsize=8,
+        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7},
+    )
+    if i == 0:
+        ax.set_title(f"S/N = {SNRS[j]}")
+    if j == 0:
+        ax.set_ylabel(
+            rf"$\tau$ = {TAU_MS[i]:g} ms" + f"\n($\\tau/dt$ = {TAU_OVER_DT[i]})"
+        )
+    if i == len(TAU_MS) - 1:
+        ax.set_xlabel("Time (ms)")
+    ax.set_yticks([])
+
+
+def _finish(fig, axes, title: str, out_path: str) -> None:
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False)
+    fig.suptitle(
+        f"{title} ({NBINS} bins, P = {PERIOD_MS:g} ms, default FOM weights)",
+        y=0.995,
+    )
+    fig.tight_layout(rect=(0, 0.03, 1, 0.96))
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def plot(intrinsic, observed, grouped, estimates, out_path: str) -> None:
+    x = bin_grid(NBINS, PERIOD_MS)
+    fig, axes = _new_grid()
+
+    for i in range(len(TAU_MS)):
+        for j in range(len(SNRS)):
             ax = axes[i, j]
-            est = estimates[i, j]
-            results = grouped[i, j]
-            # Plot the grid trial closest to the chosen best tau.
-            best = min(results, key=lambda r: abs(r.tau - est.best_tau))
+            best = _best_result(grouped, estimates, i, j)
 
-            obs = observed[i, j]
-            recon = best.recon
-
-            ax.plot(x, obs, color="0.75", lw=0.6)
+            ax.plot(x, observed[i, j], color="0.75", lw=0.6)
             ax.plot(
                 x,
                 intrinsic,
@@ -198,81 +267,53 @@ def plot(intrinsic, observed, grouped, estimates, out_path: str) -> None:
             )
             ax.plot(
                 x,
-                recon,
+                best.recon,
                 ls=":",
                 color="k",
                 lw=1.2,
                 label="reconstruction",
             )
             ax.axhline(0, color="r", lw=0.5, ls=":")
-            on_mask = np.zeros(NBINS, dtype=bool)
-            on_mask[best.on_bins] = True
+            _shade_regions(ax, x, best)
+            _label_panel(ax, i, j, estimates[i, j])
+
+    _finish(fig, axes, "Thin-screen reconstruction vs S/N", out_path)
+
+
+def plot_residuals(grouped, estimates, out_path: str) -> None:
+    """Same layout as :func:`plot`, showing the post-CLEAN residuals.
+
+    Each panel shows the residual profile at the chosen best tau, the CLEAN
+    threshold band (``off_mean`` +/- ``threshold`` x ``off_rms``) and the
+    on-pulse and off-pulse regions. The y-range is +/- twice the threshold.
+    """
+    x = bin_grid(NBINS, PERIOD_MS)
+    fig, axes = _new_grid()
+
+    for i in range(len(TAU_MS)):
+        for j in range(len(SNRS)):
+            ax = axes[i, j]
+            best = _best_result(grouped, estimates, i, j)
+            half_band = best.threshold * best.off_rms
+
+            _shade_regions(ax, x, best)
             ax.fill_between(
                 x,
-                0,
-                1,
-                where=on_mask,
-                transform=ax.get_xaxis_transform(),
-                color="C1",
-                alpha=0.15,
+                best.off_mean - half_band,
+                best.off_mean + half_band,
+                color="0.8",
                 lw=0,
-                label="on-pulse",
+                zorder=1,
+                label="CLEAN threshold",
             )
-            off_mask = np.zeros(NBINS, dtype=bool)
-            off_mask[best.off_bins] = True
-            ax.fill_between(
-                x,
-                0,
-                1,
-                where=off_mask,
-                transform=ax.get_xaxis_transform(),
-                color="C0",
-                alpha=0.10,
-                lw=0,
-                label="off-pulse",
+            ax.plot(
+                x, best.profile, color="k", lw=0.7, label="residual", zorder=2
             )
-            ax.set_xlim(0, PERIOD_MS)
+            ax.axhline(0, color="r", lw=0.5, ls=":")
+            ax.set_ylim(-2 * half_band, 2 * half_band)
+            _label_panel(ax, i, j, estimates[i, j])
 
-            if np.isfinite(est.uncertainty):
-                tau_txt = (
-                    rf"$\hat\tau$ = {est.best_tau:.2f} "
-                    rf"$\pm$ {est.uncertainty:.2f} ms"
-                )
-            else:
-                tau_txt = rf"$\hat\tau$ = {est.best_tau:.2f} ms"
-            ax.text(
-                0.96,
-                0.96,
-                tau_txt,
-                transform=ax.transAxes,
-                ha="right",
-                va="top",
-                fontsize=8,
-                bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7},
-            )
-
-            if i == 0:
-                ax.set_title(f"S/N = {snr}")
-            if j == 0:
-                ax.set_ylabel(
-                    rf"$\tau$ = {tau:g} ms" + f"\n($\\tau/dt$ = {TAU_OVER_DT[i]})"
-                )
-            if i == len(TAU_MS) - 1:
-                ax.set_xlabel("Time (ms)")
-            ax.set_yticks([])
-
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(
-        handles, labels, loc="lower center", ncol=4, frameon=False
-    )
-    fig.suptitle(
-        f"Thin-screen reconstruction vs S/N "
-        f"({NBINS} bins, P = {PERIOD_MS:g} ms, default FOM weights)",
-        y=0.995,
-    )
-    fig.tight_layout(rect=(0, 0.03, 1, 0.96))
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
+    _finish(fig, axes, "Post-CLEAN residuals vs S/N", out_path)
 
 
 def print_summary(estimates) -> None:
@@ -298,12 +339,22 @@ def main() -> None:
     parser.add_argument(
         "-j", "--processes", type=int, default=None, help="worker processes"
     )
+    parser.add_argument(
+        "--residuals-output",
+        default=None,
+        help="residuals PNG path (default: <output>_residuals.png)",
+    )
     args = parser.parse_args()
 
     intrinsic, observed, grouped, estimates = run_grid(args.processes)
     print_summary(estimates)
     plot(intrinsic, observed, grouped, estimates, args.output)
     print(f"Wrote {args.output}")
+    residuals_path = args.residuals_output or str(
+        Path(args.output).with_name(Path(args.output).stem + "_residuals.png")
+    )
+    plot_residuals(grouped, estimates, residuals_path)
+    print(f"Wrote {residuals_path}")
 
 
 if __name__ == "__main__":
