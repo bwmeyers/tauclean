@@ -245,3 +245,27 @@ def test_estimate_best_tau_all_weights_zero_returns_nan() -> None:
     zero = {k: 0.0 for k in ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")}
     est = analyzer.estimate_best_tau(results, fom_weights=zero)
     assert np.isnan(est.best_tau)
+
+
+def test_analyzer_warns_about_taus_below_resolvable_minimum(caplog) -> None:
+    from types import SimpleNamespace
+
+    from tauclean.fom import MIN_SEARCH_TAU_BINS, min_search_tau
+
+    def result(tau):
+        return SimpleNamespace(
+            tau=tau, nbins=512, profile_data=SimpleNamespace(period=128.0)
+        )
+
+    analyzer = TauSearchAnalyzer()
+    floor = min_search_tau(128.0, 512)
+    assert floor == pytest.approx(MIN_SEARCH_TAU_BINS * 0.25)
+
+    with caplog.at_level("WARNING"):
+        analyzer._warn_unresolved_taus([result(0.1), result(0.3), result(2.0)])
+    assert "2 of the 3 trial taus" in caplog.text
+
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        analyzer._warn_unresolved_taus([result(1.0), result(2.0)])
+    assert caplog.text == ""

@@ -220,9 +220,21 @@ LEGACY_FOM_WEIGHTS = {
     "r_sigma": 0.5,
 }
 
+#: Smallest trial tau worth searching, in profile bins. A scattering tail
+#: narrower than this cannot be resolved, and trial taus well below one bin
+#: throw the best-tau estimate far off (in simulation, a log grid reaching
+#: 0.5 bin or 1 bin often returned ~0.3-0.5 ms for a 1-4 ms truth, whereas
+#: grids starting at 1.5 bins or more recovered it). Two bins keeps a margin.
+MIN_SEARCH_TAU_BINS = 2.0
+
 #: Default fractional systematic floor added to the nominal uncertainty
 #: (about the 5-8% low bias of the onset estimate seen in simulations).
 DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.10
+
+
+def min_search_tau(period: float, nbins: int) -> float:
+    """Smallest trial tau (ms) to search, :data:`MIN_SEARCH_TAU_BINS` bins."""
+    return MIN_SEARCH_TAU_BINS * period / nbins
 
 
 def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
@@ -498,6 +510,30 @@ class TauSearchAnalyzer:
             ),
         ]
 
+    def _warn_unresolved_taus(self, results) -> None:
+        """Warn if the search includes taus below the resolvable minimum."""
+        if not results:
+            return
+        first = results[0]
+        period = getattr(getattr(first, "profile_data", None), "period", None)
+        nbins = getattr(first, "nbins", None)
+        if period is None or not nbins:
+            return  # not enough information to know the bin width
+        floor = min_search_tau(period, nbins)
+        small = [r.tau for r in results if r.tau < floor]
+        if small:
+            self.logger.warning(
+                "%d of the %d trial taus (down to %g ms) are below %g profile "
+                "bins (%g ms); such taus cannot be resolved and can throw the "
+                "best-tau estimate far off. Start the search at or above %g ms.",
+                len(small),
+                len(results),
+                min(small),
+                MIN_SEARCH_TAU_BINS,
+                floor,
+                floor,
+            )
+
     def estimate_best_tau(
         self,
         results,
@@ -525,6 +561,7 @@ class TauSearchAnalyzer:
         offset of the onset estimator seen in simulation (a few per cent); set it
         to 0 to recover the pure disagreement-plus-grid-step error.
         """
+        self._warn_unresolved_taus(results)
         taus, fom_series = self.build_series(results)
 
         weights_by_name = dict(DEFAULT_FOM_WEIGHTS)
