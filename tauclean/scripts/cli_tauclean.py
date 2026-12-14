@@ -7,7 +7,12 @@ import numpy as np
 
 from .. import plotting
 from ..clean_api import clean
-from ..fom import DEFAULT_FOM_WEIGHTS, TauSearchAnalyzer
+from ..fom import (
+    DEFAULT_FOM_WEIGHTS,
+    MIN_SEARCH_TAU_BINS,
+    TauSearchAnalyzer,
+    min_search_tau,
+)
 from ..kernels import KernelRegistry, get_kernel
 from ..response import (
     get_instrumental_response,
@@ -353,9 +358,42 @@ def execute_tauclean(args):
             logger.error("Step size must be >= 0 ms")
             sys.exit()
         else:
+            # Trial taus much smaller than the profile bins cannot be resolved
+            # and make the best-tau estimate unreliable, so raise the minimum.
+            floor = min_search_tau(args.period, nbins)
+            if tau_max <= floor:
+                logger.error(
+                    "Maximum tau (%g ms) is not above the smallest resolvable "
+                    "tau (%g profile bins = %g ms)",
+                    tau_max,
+                    MIN_SEARCH_TAU_BINS,
+                    floor,
+                )
+                sys.exit(1)
+            if tau_min < floor:
+                logger.warning(
+                    "Minimum tau (%g ms) is below %g profile bins (%g ms). "
+                    "Such taus cannot be resolved and can throw the best-tau "
+                    "estimate far off, so the search minimum is raised to "
+                    "%g ms.",
+                    tau_min,
+                    MIN_SEARCH_TAU_BINS,
+                    floor,
+                    floor,
+                )
+                tau_min = floor
             taus = np.arange(tau_min, tau_max + step, step)
     else:
         taus = [args.tau]
+        floor = min_search_tau(args.period, nbins)
+        if args.tau < floor:
+            logger.warning(
+                "tau (%g ms) is below %g profile bins (%g ms) and cannot be "
+                "resolved; the deconvolution will be unreliable.",
+                args.tau,
+                MIN_SEARCH_TAU_BINS,
+                floor,
+            )
     ntaus = len(taus)
     if ntaus > 1:
         logger.info(

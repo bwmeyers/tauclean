@@ -233,3 +233,76 @@ def test_post_dt_option_is_parsed(monkeypatch) -> None:
 
     assert seen["post_dt"] == 250.0
     assert seen["native_dt"] == 50.0
+
+
+def _spy_clean_taus(monkeypatch) -> list[float]:
+    import tauclean.scripts.cli_tauclean as cli
+
+    taus: list[float] = []
+    original = cli.clean
+
+    def spy(data, tau, **kwargs):
+        taus.append(float(tau))
+        return original(data, tau, **kwargs)
+
+    monkeypatch.setattr(cli, "clean", spy)
+    return taus
+
+
+def test_search_minimum_is_raised_to_resolvable_tau(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch, caplog
+) -> None:
+    from tauclean.fom import min_search_tau
+
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    taus = _spy_clean_taus(monkeypatch)
+    floor = min_search_tau(500.0, len(thin_profile))
+
+    with caplog.at_level("WARNING", logger="tauclean.scripts.cli_tauclean"):
+        execute_tauclean(
+            _args(str(profile), tau=None, search=(0.1, 3.0, 0.5))
+        )
+
+    assert min(taus) == pytest.approx(floor)
+    assert "search minimum is raised" in caplog.text
+
+
+def test_search_above_the_minimum_is_unchanged(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch, caplog
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    taus = _spy_clean_taus(monkeypatch)
+
+    with caplog.at_level("WARNING", logger="tauclean.scripts.cli_tauclean"):
+        execute_tauclean(
+            _args(str(profile), tau=None, search=(5.0, 7.0, 1.0))
+        )
+
+    assert min(taus) == pytest.approx(5.0)
+    assert "search minimum is raised" not in caplog.text
+
+
+def test_search_entirely_below_resolvable_tau_is_rejected(
+    thin_profile: np.ndarray, tmp_path
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with pytest.raises(SystemExit) as exc:
+        execute_tauclean(_args(str(profile), tau=None, search=(0.05, 0.5, 0.1)))
+
+    assert exc.value.code == 1
+
+
+def test_single_tau_below_resolvable_minimum_warns(
+    thin_profile: np.ndarray, tmp_path, serial_pool, caplog
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with caplog.at_level("WARNING", logger="tauclean.scripts.cli_tauclean"):
+        execute_tauclean(_args(str(profile), tau=0.2))
+
+    assert "cannot be resolved" in caplog.text
