@@ -73,6 +73,16 @@ where now the code will trial tau values from 15 ms to 25 ms in steps of 1 ms, p
 determine which of the trial values are a better representation of the data. `tauclean` will invoke multiple processes
 (with the `multiprocessing` module) when searching.
 
+By default `tauclean` writes its plots and text files to the current directory. Use `-O DIR` / `--outdir DIR` to
+write them to another directory (created if needed), and `--plots` to choose which plots to make: any of `fom`
+(search mode only), `response`, `residuals`, `components` and `reconstruction`, or `all` (the default) or `none`.
+`--nowrite` skips the text files (reconstruction and CLEAN components). For example, to keep only the reconstruction
+plot, in a directory of its own:
+
+```bash
+tauclean -s 15.0 25.0 1.0 -k thin -p 500 --coherent -O results --plots reconstruction [file]
+```
+
 Trial values smaller than two profile bins (`period / nbins`) cannot be resolved and can throw the best-tau estimate
 far off, so `tauclean` warns and raises the search minimum to that limit (and refuses a search that lies entirely below
 it). A single `-t` below the limit only produces a warning.

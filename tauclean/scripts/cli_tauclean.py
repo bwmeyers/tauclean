@@ -12,6 +12,7 @@ import argparse
 import logging
 import multiprocessing as mp
 import sys
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -47,6 +48,22 @@ logger.addHandler(ch)
 tau_search_analyzer = TauSearchAnalyzer(logger=logger)
 
 _VALID_FOM_NAMES = ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")
+
+#: The kinds of plot selectable with ``--plots``.
+_PLOT_KINDS = ("fom", "response", "residuals", "components", "reconstruction")
+
+
+def _selected_plots(selection: Sequence[str]) -> set[str]:
+    """Resolve the ``--plots`` selection into a set of plot kinds.
+
+    :param selection: values given to ``--plots``: any of the plot kinds,
+        ``"all"`` or ``"none"``.
+    :return: the plot kinds to make.
+    """
+    chosen = set(selection)
+    if "all" in chosen:
+        return set(_PLOT_KINDS)
+    return chosen & set(_PLOT_KINDS)
 
 
 def _parse_fom_weights(spec: str) -> dict[str, float]:
@@ -339,26 +356,37 @@ def main() -> None:
     )
 
     other_group = parser.add_argument_group("Other options")
-    other_group.add_argument(
+    output_group = parser.add_argument_group("Output options")
+    output_group.add_argument(
+        "-O",
+        "--outdir",
+        metavar="DIR",
+        default=".",
+        help="Directory to write all plots and output files to (created if "
+        "it does not exist). Defaults to the current directory.",
+    )
+
+    output_group.add_argument(
+        "--plots",
+        metavar="KIND",
+        nargs="+",
+        choices=(*_PLOT_KINDS, "all", "none"),
+        default=["all"],
+        help="Which plots to make: any of "
+        + ", ".join(_PLOT_KINDS)
+        + " (fom needs a search over several taus), or 'all' (default) or "
+        "'none'.",
+    )
+
+    output_group.add_argument(
         "--nowrite",
         action="store_true",
         default=False,
-        help="Do not write reconstructed profiles or clean components disk.",
+        help="Do not write reconstructed profiles or clean components to "
+        "disk.",
     )
 
-    other_group.add_argument(
-        "--noplot_r",
-        action="store_true",
-        default=False,
-        help="Do not produce reconstruction or residual plots.",
-    )
-
-    other_group.add_argument(
-        "--noplot_f",
-        action="store_true",
-        default=False,
-        help="Do not produce figure-of-merit plots.",
-    )
+    other_group = parser.add_argument_group("Other options")
 
     other_group.add_argument(
         "--truth",
@@ -368,6 +396,8 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+    if "none" in args.plots and len(args.plots) > 1:
+        parser.error("--plots: 'none' cannot be combined with other kinds")
 
     execute_tauclean(args)
 
@@ -578,17 +608,27 @@ def execute_tauclean(args: argparse.Namespace) -> None:
             log_snr = logger.info if single_snr.trusted else logger.warning
             log_snr("%s. %s", single_snr.summary(), single_snr.note())
 
-    # Make all of the diagnostic plots and write relevant files to disk
-    if not args.noplot_f and len(taus) > 1:
-        logger.info("Plotting figures of merit...")
-        plotting.plot_figures_of_merit(
-            sorted_results,
-            true_tau=args.truth,
-            best_tau=best,
-            best_tau_err=err,
-        )
+    # Make the requested diagnostic plots and write relevant files to disk
+    plots = _selected_plots(args.plots)
+    outdir = args.outdir
 
-    if not args.noplot_r:
+    if "fom" in plots:
+        if len(taus) > 1:
+            logger.info("Plotting figures of merit...")
+            plotting.plot_figures_of_merit(
+                sorted_results,
+                true_tau=args.truth,
+                best_tau=best,
+                best_tau_err=err,
+                output_dir=outdir,
+            )
+        else:
+            logger.info(
+                "Skipping the figure-of-merit plot: it needs a search over "
+                "more than one tau."
+            )
+
+    if "response" in plots:
         logger.info("Plotting instrumental response...")
         try:
             plot_resp, plot_resp_width, plot_resp_components = (
@@ -606,26 +646,34 @@ def execute_tauclean(args: argparse.Namespace) -> None:
                 components=plot_resp_components,
                 restoring_func=restoring_fn,
                 restoring_width=inst_resp_fwhm,
+                output_dir=outdir,
             )
         except ValueError as e:
             logger.warning("Could not plot instrumental response: %s", e)
 
+    if "residuals" in plots:
         logger.info("Plotting clean residuals...")
-        plotting.plot_clean_residuals(data, sorted_results, period=args.period)
+        plotting.plot_clean_residuals(
+            data, sorted_results, period=args.period, output_dir=outdir
+        )
 
+    if "components" in plots:
         logger.info("Plotting clean components...")
-        plotting.plot_clean_components(sorted_results, period=args.period)
+        plotting.plot_clean_components(
+            sorted_results, period=args.period, output_dir=outdir
+        )
 
+    if "reconstruction" in plots:
         logger.info("Plotting profile reconstruction...")
-        plotting.plot_reconstruction(sorted_results, data, period=args.period)
-
-        logger.info("Done plotting reconstruction.")
+        plotting.plot_reconstruction(
+            sorted_results, data, period=args.period, output_dir=outdir
+        )
 
     if not args.nowrite:
         logger.debug(
-            "Writing output products (reconstruction + clean component list"
+            "Writing output products (reconstruction + clean component list)"
         )
-        plotting.write_output(sorted_results)
+        plotting.write_output(sorted_results, output_dir=outdir)
 
 
 if __name__ == "__main__":

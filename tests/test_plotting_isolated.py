@@ -120,13 +120,50 @@ def test_write_output_preserves_clean_result_arrays(
     np.testing.assert_allclose(reconstruction[:, 1], result.residual)
 
 
-def test_plotting_with_no_results_returns_false(
-    thin_profile: np.ndarray, tmp_path, monkeypatch
+def test_plotting_functions_write_into_output_dir(
+    clean_results: list[CleanResult],
+    thin_profile: np.ndarray,
+    tmp_path,
+    monkeypatch,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    out = tmp_path / "new" / "out"
 
-    assert not plot_figures_of_merit([])
-    assert not plot_clean_residuals(thin_profile, [])
-    assert not plot_clean_components([])
-    assert not plot_reconstruction([], thin_profile)
+    assert plot_figures_of_merit(
+        clean_results,
+        output_dir=out,
+        filename="fom.png",
+        table_filename="fom.txt",
+    )
+    assert plot_clean_residuals(
+        thin_profile, clean_results, period=500.0, output_dir=out
+    )
+    assert plot_clean_components(clean_results, period=500.0, output_dir=out)
+    assert plot_reconstruction(
+        clean_results, thin_profile, period=500.0, output_dir=out
+    )
+    write_output(clean_results, output_dir=out)
+
+    names = {path.name for path in out.iterdir()}
+    assert {
+        "fom.png",
+        "fom.txt",
+        "clean_residuals_thin-tau15.png",
+        "clean_components_thin-tau20.png",
+        "reconstruction_thin-tau25.png",
+        "clean_components_thin-tau20.txt",
+        "reconstruction_thin-tau25.txt",
+    } <= names
+    assert list(cwd.iterdir()) == []
+
+
+def test_plotting_with_no_results_returns_false(
+    thin_profile: np.ndarray, tmp_path, caplog
+) -> None:
+    assert not plot_figures_of_merit([], output_dir=tmp_path)
+    assert not plot_clean_residuals(thin_profile, [], output_dir=tmp_path)
+    assert not plot_clean_components([], output_dir=tmp_path)
+    assert not plot_reconstruction([], thin_profile, output_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []

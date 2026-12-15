@@ -35,8 +35,8 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "iterlim": 2,
         "ncpus": 1,
         "fast_response": False,
-        "noplot_r": True,
-        "noplot_f": True,
+        "outdir": ".",
+        "plots": ["none"],
         "nowrite": True,
         "truth": None,
         "fom_weights": None,
@@ -76,8 +76,8 @@ def test_tauclean_main_parses_and_executes(
             "--ncpus",
             "1",
             "--nowrite",
-            "--noplot_r",
-            "--noplot_f",
+            "--plots",
+            "none",
         ],
     )
 
@@ -122,6 +122,66 @@ def test_invalid_search_ranges_exit_with_an_error_status(
         execute_tauclean(_args(str(profile), tau=None, search=search))
 
     assert excinfo.value.code == 1
+
+
+def test_plots_and_outdir_options_control_the_output(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    out = tmp_path / "results"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tauclean",
+            str(profile),
+            "--tau",
+            "20",
+            "--period",
+            "500",
+            "--iterlim",
+            "2",
+            "--ncpus",
+            "1",
+            "-O",
+            str(out),
+            "--plots",
+            "components",
+            "response",
+        ],
+    )
+
+    main()
+
+    names = {path.name for path in out.iterdir()}
+    assert "instrumental_response.png" in names
+    assert "clean_components_thin-tau20.png" in names
+    assert "clean_components_thin-tau20.txt" in names
+    assert not any(
+        n.startswith(("reconstruction", "clean_residuals"))
+        for n in names
+        if n.endswith(".png")
+    )
+    assert not any(
+        n.endswith(".png") for n in {p.name for p in tmp_path.iterdir()}
+    )
+
+
+def test_plots_none_cannot_be_combined_with_other_kinds(
+    thin_profile: np.ndarray, tmp_path, monkeypatch
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    monkeypatch.setattr(
+        sys, "argv", ["tauclean", str(profile), "--plots", "none", "fom"]
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        main()
+
+    assert excinfo.value.code == 2
 
 
 def test_tauclean_module_help_exits_successfully() -> None:

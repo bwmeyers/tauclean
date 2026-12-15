@@ -1,13 +1,16 @@
 """Plotting and text-output helpers for CLEAN results.
 
-Each ``plot_*`` function saves figures to the current working directory and
-returns whether the last figure was closed successfully, which is used by
-the tests.
+Each ``plot_*`` function saves figures to ``output_dir`` (the current
+working directory by default, created if it does not exist) and returns
+whether the last figure was closed successfully, which is used by the tests.
+It returns False, after logging a warning, when there are no results to plot.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -47,6 +50,18 @@ _SNR_COLORS = {
 }
 
 
+def _output_path(output_dir: str | os.PathLike[str], name: str) -> Path:
+    """Return ``name`` inside ``output_dir``, creating the directory.
+
+    :param output_dir: directory to write into.
+    :param name: file name (an absolute ``name`` overrides ``output_dir``).
+    :return: the full path of the output file.
+    """
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / name
+
+
 def _snr_text_and_color(
     snr: SnrEstimate | None,
 ) -> tuple[str, str] | tuple[None, None]:
@@ -66,12 +81,16 @@ def plot_figures_of_merit(
     true_tau: float | None = None,
     best_tau: float | None = None,
     best_tau_err: float | None = None,
+    output_dir: str | os.PathLike[str] = ".",
+    filename: str = "tauclean_fom.png",
+    table_filename: str = "tauclean_fom.txt",
 ) -> bool:
     """Plot the figures of merit against tau and write them to a text file.
 
-    Saves ``tauclean_fom.png`` and ``tauclean_fom.txt`` to the current
-    working directory. Each panel shows one figure of merit, with the
-    prominent peaks of its third derivative or its optimum marked.
+    Saves the plot and a table of the figures of merit to ``output_dir``
+    (``tauclean_fom.png`` and ``tauclean_fom.txt`` by default). Each panel
+    shows one figure of merit, with the prominent peaks of its third
+    derivative or its optimum marked.
 
     :param results: the CLEAN results, one per trial tau.
     :param true_tau: the true scattering time, in ms, drawn as a vertical
@@ -80,7 +99,11 @@ def plot_figures_of_merit(
         line if given.
     :param best_tau_err: the uncertainty on ``best_tau``, in ms, drawn as a
         shaded band if given.
-    :return: True if the figure was closed successfully.
+    :param output_dir: directory to write the files to, created if needed.
+    :param filename: name of the plot, within ``output_dir``.
+    :param table_filename: name of the text table, within ``output_dir``.
+    :return: True if the figure was closed successfully, False if there
+        were no results to plot.
 
     .. code-block:: python
 
@@ -298,7 +321,7 @@ def plot_figures_of_merit(
     axs.flatten()[0].legend()
 
     plt.subplots_adjust(hspace=0.05, wspace=0.4)
-    plt.savefig("tauclean_fom.png", bbox_inches="tight")
+    plt.savefig(_output_path(output_dir, filename), bbox_inches="tight")
     plt.close(fig)
 
     # In this case, also write the figures of merit to a file
@@ -309,7 +332,7 @@ def plot_figures_of_merit(
         "{0:7.5f} {1: 8.6f} {2: 8.6f} {3: 8.6f} {4: 8.6f} "
         "{5:<5d} {6:<5d} {7:7.5f}\n"
     )
-    with open("tauclean_fom.txt", "w") as f:
+    with open(_output_path(output_dir, table_filename), "w") as f:
         f.write(
             header_fmt.format(
                 "#tau",
@@ -345,17 +368,20 @@ def plot_clean_residuals(
     initial_data: np.ndarray,
     results: list[CleanResult],
     period: float = 100.0,
+    output_dir: str | os.PathLike[str] = ".",
 ) -> bool:
     """Plot the initial data and post-CLEAN residuals for each tau.
 
-    Saves one ``clean_residuals_<pbftype>-tau<tau>.png`` per result to the
-    current working directory, with the CLEAN threshold and off-pulse
+    Saves one ``clean_residuals_<pbftype>-tau<tau>.png`` per result to
+    ``output_dir``, with the CLEAN threshold and off-pulse
     regions highlighted.
 
     :param initial_data: the original profile, one value per bin.
     :param results: the CLEAN results, one per trial tau.
     :param period: the pulse period, in ms.
-    :return: True if the last figure was closed successfully.
+    :param output_dir: directory to write the plots to, created if needed.
+    :return: True if the last figure was closed successfully, False if there
+        were no results to plot.
 
     .. code-block:: python
 
@@ -414,7 +440,9 @@ def plot_clean_residuals(
         ax2.set_ylim(-2 * thresh[i] * off_rms[i], 2 * thresh[i] * off_rms[i])
 
         plt.savefig(
-            f"clean_residuals_{pbftype[i]}-tau{t:g}.png",
+            _output_path(
+                output_dir, f"clean_residuals_{pbftype[i]}-tau{t:g}.png"
+            ),
             bbox_inches="tight",
         )
         plt.close(fig)
@@ -453,16 +481,20 @@ def _highlight_offpulse(
 
 
 def plot_clean_components(
-    results: list[CleanResult], period: float = 100.0
+    results: list[CleanResult],
+    period: float = 100.0,
+    output_dir: str | os.PathLike[str] = ".",
 ) -> bool:
     """Plot the CLEAN components for each tau.
 
-    Saves one ``clean_components_<pbftype>-tau<tau>.png`` per result to the
-    current working directory.
+    Saves one ``clean_components_<pbftype>-tau<tau>.png`` per result to
+    ``output_dir``.
 
     :param results: the CLEAN results, one per trial tau.
     :param period: the pulse period, in ms.
-    :return: True if the last figure was closed successfully.
+    :param output_dir: directory to write the plots to, created if needed.
+    :return: True if the last figure was closed successfully, False if there
+        were no results to plot.
 
     .. code-block:: python
 
@@ -498,7 +530,9 @@ def plot_clean_components(
         ax.set_title(title)
 
         plt.savefig(
-            f"clean_components_{pbftype[i]}-tau{t:g}.png",
+            _output_path(
+                output_dir, f"clean_components_{pbftype[i]}-tau{t:g}.png"
+            ),
             bbox_inches="tight",
         )
         plt.close(fig)
@@ -512,18 +546,20 @@ def plot_reconstruction(
     results: list[CleanResult],
     original: np.ndarray,
     period: float = 100.0,
+    output_dir: str | os.PathLike[str] = ".",
 ) -> bool:
     """Plot the reconstructed profile for each tau against the original.
 
-    Saves one ``reconstruction_<pbftype>-tau<tau>.png`` per result to the
-    current working directory, with the scaled PBF and restoring function
-    overlaid. Falls back to the ``thin`` kernel if a result's PBF type is
-    unknown.
+    Saves one ``reconstruction_<pbftype>-tau<tau>.png`` per result to
+    ``output_dir``, with the scaled PBF and restoring function overlaid.
+    Falls back to the ``thin`` kernel if a result's PBF type is unknown.
 
     :param results: the CLEAN results, one per trial tau.
     :param original: the original profile, one value per bin.
     :param period: the pulse period, in ms.
-    :return: True if the last figure was closed successfully.
+    :param output_dir: directory to write the plots to, created if needed.
+    :return: True if the last figure was closed successfully, False if there
+        were no results to plot.
 
     .. code-block:: python
 
@@ -614,7 +650,9 @@ def plot_reconstruction(
         ax.legend(fontsize=15)
 
         plt.savefig(
-            f"reconstruction_{pbftype[i]}-tau{t:g}.png",
+            _output_path(
+                output_dir, f"reconstruction_{pbftype[i]}-tau{t:g}.png"
+            ),
             bbox_inches="tight",
         )
         plt.close(fig)
@@ -632,6 +670,7 @@ def plot_instrumental_response(
     restoring_func: np.ndarray | None = None,
     restoring_width: float | None = None,
     filename: str = "instrumental_response.png",
+    output_dir: str | os.PathLike[str] = ".",
 ) -> bool:
     """Plot the total instrumental response and (optionally) its components.
 
@@ -648,7 +687,8 @@ def plot_instrumental_response(
     :param restoring_width: the FWHM of the
         restoring function, in ms, used in the legend label. Required if
         ``restoring_func`` is provided.
-    :param filename: path to save the resulting figure to.
+    :param filename: name of the figure, within ``output_dir``.
+    :param output_dir: directory to write the figure to, created if needed.
     :return: True if the figure was closed successfully.
 
     .. code-block:: python
@@ -724,7 +764,7 @@ def plot_instrumental_response(
         rax.set_title("Restoring function")
         rax.legend()
 
-    plt.savefig(filename, bbox_inches="tight")
+    plt.savefig(_output_path(output_dir, filename), bbox_inches="tight")
     plt.close(fig)
 
     # For the purposes of testing, return whether the figure was closed
@@ -732,15 +772,19 @@ def plot_instrumental_response(
     return not plt.fignum_exists(fig.number)
 
 
-def write_output(results: list[CleanResult]) -> None:
+def write_output(
+    results: list[CleanResult],
+    output_dir: str | os.PathLike[str] = ".",
+) -> None:
     """Write the CLEAN components and reconstructions to text files.
 
     Writes ``clean_components_<pbftype>-tau<tau>.txt`` and
     ``reconstruction_<pbftype>-tau<tau>.txt`` (reconstruction and residual
     columns, with the S/N summary in the header when available) per result
-    to the current working directory.
+    to ``output_dir``.
 
     :param results: the CLEAN results, one per trial tau.
+    :param output_dir: directory to write the files to, created if needed.
 
     .. code-block:: python
 
@@ -758,11 +802,15 @@ def write_output(results: list[CleanResult]) -> None:
 
     for i, t in enumerate(taus):
         np.savetxt(
-            f"clean_components_{pbftype[i]}-tau{t:g}.txt",
+            _output_path(
+                output_dir, f"clean_components_{pbftype[i]}-tau{t:g}.txt"
+            ),
             clean_components[i],
         )
         np.savetxt(
-            f"reconstruction_{pbftype[i]}-tau{t:g}.txt",
+            _output_path(
+                output_dir, f"reconstruction_{pbftype[i]}-tau{t:g}.txt"
+            ),
             recon_resid[i],
             header="Recon Residuals"
             + (
