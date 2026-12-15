@@ -11,7 +11,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from tauclean import get_instrumental_response, get_restoring_function
+from tauclean import (
+    get_instrumental_response,
+    get_restoring_function,
+    instrumental_response_fwhm,
+)
 from tauclean.scripts.cli_simulate import (
     create_intrinsic_pulse,
     create_scattered_profile,
@@ -129,7 +133,7 @@ def make_profile(cfg: SimConfig, components: tuple, tau: float, rng):
 def response_funcs(cfg: SimConfig, profile: np.ndarray):
     """Instrumental response + restoring function *as assumed by CLEAN*."""
     s = cfg.assumed_scale
-    resp, width = get_instrumental_response(
+    resp, _ = get_instrumental_response(
         profile,
         cfg.period,
         r_dm_width=s * cfg.dm_smear,
@@ -137,7 +141,15 @@ def response_funcs(cfg: SimConfig, profile: np.ndarray):
         r_av_width=s * cfg.backend_dt,
         r_pd_width=s * cfg.post_det,
     )
-    return resp, get_restoring_function(profile, cfg.period, width)
+    return resp, get_restoring_function(
+        profile, cfg.period, instrumental_response_fwhm(
+            cfg.period,
+            s * cfg.dm_smear,
+            cfg.dt,
+            s * cfg.backend_dt,
+            s * cfg.post_det,
+        )
+    )
 
 
 
