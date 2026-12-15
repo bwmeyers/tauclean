@@ -54,7 +54,12 @@ The package includes two command-line scripts:
 
     tauclean --help
 
-**simulate** - Generate simulated pulsar profiles:
+Observing details (``--dm``, ``--freq``, ``--bw``, ``--nchan``,
+``--native_dt``, ``--post_dt``, ``--coherent``) set the instrumental response
+described below.
+
+**simulate** - Generate simulated pulsar profiles, scattered by the PBF and
+smoothed by the same boxcar instrumental response that ``tauclean`` assumes:
 
 .. code-block:: bash
 
@@ -79,6 +84,19 @@ Key parameters for the :func:`tauclean.clean_api.clean` function:
 - **gain** (float): Loop gain for component scaling (default: 0.01)
 - **threshold** (float): Noise threshold for termination (default: 3.0)
 - **iter_limit** (int): Maximum iterations (default: 1000)
+- **periodic_kernel** (bool): Wrap the PBF around the pulse period, since the
+  profile is cyclic (default: ``True``). ``kernel`` may be used to pass a
+  :class:`tauclean.kernels.Kernel` instance instead of ``pbftype``.
+- **component_window** (str): Where CLEAN components may be placed:
+  ``'onpulse'``, ``'offpulse'``, ``'all'`` or comma-separated ``'START-END'``
+  bin ranges (default: ``None``, no restriction).
+- **component_scaling** (str): ``'gain'`` (default) subtracts ``gain`` times
+  the residual peak at each iteration (classic CLEAN); ``'rms'`` subtracts a
+  fixed amount scaled to the off-pulse rms.
+- **rest_func**, **inst_resp_func**: restoring and instrumental response
+  functions (see below). Without ``inst_resp_func`` a delta function is
+  assumed, and without ``rest_func`` a Gaussian with sigma of two profile
+  bins.
 - **onpulse_estimator** (str): On-pulse region definition:
   - ``'auto'`` - Automatically determine on/off-pulse regions
     (quietest sliding window)
@@ -132,11 +150,20 @@ The note also warns if the best tau is narrower than 16 profile bins or wider
 than 20% of the period, outside the range covered by the validation. The
 estimate itself is uncertain by roughly 10-15%, and slightly high at low S/N.
 
-Advanced Usage
-~~~~~~~~~~~~~~
+Instrumental response and restoring function
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For more control, you can provide pre-computed restoring and instrumental 
-response functions:
+The instrumental response is the convolution of four boxcars (Bhat et al.
+2003, eq. 9): DM smearing across the lowest channel, the profile bin width,
+backend time averaging and post-detection averaging. The restoring function
+is a Gaussian whose FWHM equals the FWHM of that response (and is never
+narrower than one profile bin). Each CLEAN component is placed at the arrival
+time of the emission (the zero lag of the PBF convolved with the response),
+and the reconstruction is the components convolved with the restoring
+function, normalised to unit peak.
+
+:func:`tauclean.response.response_widths` derives the four widths from the
+observing set-up so they need not be set by hand:
 
 .. code-block:: python
 
@@ -144,29 +171,44 @@ response functions:
         clean,
         get_instrumental_response,
         get_restoring_function,
+        instrumental_response_fwhm,
+        response_widths,
     )
 
-    # Pre-compute functions
-    inst_resp, inst_width = get_instrumental_response(
-        profile=profile,
-        pulse_period=100.0,
-        r_dm_width=0.1,
-        r_pb_width=0.05,
-        r_av_width=0.0,
-        r_pd_width=0.0,
+    period, nbins = 100.0, len(profile)
+    widths = response_widths(
+        period,
+        nbins,
+        dm=20.0,            # pc cm^-3
+        freq=0.15424,       # GHz
+        bw=0.03072,         # GHz
+        nchan=3072,
+        native_dt_us=100.0,  # backend averaging (0: not modelled)
+        post_dt_us=0.0,      # post-detection averaging (0: none)
+        coherent=False,      # True: no intra-channel DM smearing
     )
 
+    inst_resp, _ = get_instrumental_response(profile, period, **widths)
     rest_func = get_restoring_function(
-        profile=profile,
-        pulse_period=100.0,
-        inst_resp_width=inst_width,
+        profile,
+        period,
+        instrumental_response_fwhm(period, **widths),
     )
 
-    # Run with custom functions
     result = clean(
         data=profile,
         tau=1.0,
-        period=100.0,
+        period=period,
         rest_func=rest_func,
         inst_resp_func=inst_resp,
     )
+
+Searching for tau
+~~~~~~~~~~~~~~~~~
+
+:class:`tauclean.fom.TauSearchAnalyzer` combines the figures of merit from a
+set of trial taus into a best-tau estimate. Trial values smaller than
+:data:`tauclean.fom.MIN_SEARCH_TAU_BINS` (two) profile bins
+(:func:`tauclean.fom.min_search_tau`) cannot be resolved and can throw the
+estimate far off, so the ``tauclean`` command raises the search minimum to that
+limit and the analyzer warns about any trial below it.

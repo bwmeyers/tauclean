@@ -11,7 +11,8 @@ benchmark can be re-run after any change with ``benchmark_check.ipynb``.
 All results are from simulations: thin-screen scattering with a matched
 periodic kernel, white Gaussian noise, a 100 ms period, N = 512 bins unless
 stated, and a fixed 0.4-50 ms trial grid (the true :math:`\tau` is not known in
-advance). *Success* means :math:`|\hat\tau/\tau - 1| < 15\%`, counting an
+advance; 0.4 ms is the two-bin minimum resolvable search tau for N = 512 and
+a 100 ms period, see :func:`tauclean.fom.min_search_tau`). *Success* means :math:`|\hat\tau/\tau - 1| < 15\%`, counting an
 undefined estimate as a failure. Each cell is 48 searches (six pulse shapes
 times eight noise realisations), so a success rate is uncertain by about
 :math:`\pm 0.07`.
