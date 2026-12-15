@@ -108,6 +108,22 @@ def test_execute_tauclean_rejects_invalid_search_ranges(
         execute_tauclean(_args(str(profile), tau=None, search=search))
 
 
+@pytest.mark.parametrize(
+    "search",
+    [(20.0, 10.0, 1.0), (1.0, 10.0, 0.0), (0.0, 10.0, 1.0)],
+)
+def test_invalid_search_ranges_exit_with_an_error_status(
+    thin_profile: np.ndarray, tmp_path, search
+) -> None:
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+
+    with pytest.raises(SystemExit) as excinfo:
+        execute_tauclean(_args(str(profile), tau=None, search=search))
+
+    assert excinfo.value.code == 1
+
+
 def test_tauclean_module_help_exits_successfully() -> None:
     completed = subprocess.run(
         [sys.executable, "-m", "tauclean.scripts.cli_tauclean", "--help"],

@@ -230,7 +230,7 @@ def main() -> None:
         metavar="pbf",
         default="thin",
         choices=KernelRegistry.choices(),
-        help="The type of PBF kernel to use during the deconvolution."
+        help="The type of PBF kernel to use during the deconvolution. "
         "A '_exp' suffix implies a modified PBF that asymptotes to a "
         "thin-screen approximation at large times.",
     )
@@ -399,13 +399,13 @@ def execute_tauclean(args: argparse.Namespace) -> None:
 
         if tau_max <= tau_min:
             logger.error("Maximum tau is <= minimum tau")
-            sys.exit()
+            sys.exit(1)
         elif tau_min <= 0:
             logger.error("Minimum tau is <= 0 ms")
-            sys.exit()
+            sys.exit(1)
         elif step <= 0:
             logger.error("Step size must be >= 0 ms")
-            sys.exit()
+            sys.exit(1)
         else:
             # Trial taus much smaller than the profile bins cannot be resolved
             # and make the best-tau estimate unreliable, so raise the minimum.
@@ -566,7 +566,7 @@ def execute_tauclean(args: argparse.Namespace) -> None:
     else:
         fom_set = sorted_results[0].figures_of_merit
         logger.info("f_r ~ positivity: %s", fom_set.positivity)
-        logger.info("gamma ~ skewnesss: %s", fom_set.skewness)
+        logger.info("gamma ~ skewness: %s", fom_set.skewness)
         logger.info("f_c = (f_r + gamma)/2: %s", fom_set.combined)
         logger.info(
             "nf ~ consistence: %s (%s%%)",
