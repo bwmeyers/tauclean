@@ -90,8 +90,10 @@ class FigureOfMeritSeries:
         :data:`DEFAULT_FOM_WEIGHTS`.
     :param values: FOM value at each trial tau.
     :param label: matplotlib (mathtext) label for plots.
-    :param use_jerk: whether the FOM is searched for its 3rd-derivative
-        ("jerk") peaks when plotting.
+    :param use_jerk: whether the FOM is meant to be searched for its
+        3rd-derivative ("jerk") peaks. Informational only: the analysis does
+        not read it, and :func:`tauclean.plotting.plot_figures_of_merit`
+        keeps its own per-panel setting.
     :param alt_operation: function such as :func:`numpy.argmin` that returns
         the index of the heuristic best tau from ``values``, or ``None`` if
         there is no such fallback.
@@ -629,8 +631,10 @@ class FigureOfMeritEvaluator:
     ) -> FigureOfMeritSet:
         """Evaluate all per-run figures of merit.
 
-        :param residual: profile (or residual) used for the consistence FOM.
-            The positivity FOM is also computed from it.
+        :param residual: the CLEAN residual profile (as :class:`Cleaner`
+            passes it). Both the consistence and the positivity FOM are
+            computed from it, so passing the raw profile gives meaningless
+            values.
         :param clean_components: CLEAN component amplitude in each bin.
         :param pulsar_period: pulse period (ms).
         :param total_rms: rms of the final residuals.
