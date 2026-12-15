@@ -20,6 +20,24 @@ _TAIL_TAUS = 14.0
 _MAX_WRAPS = 500
 
 
+def _first_index_at_or_after(t: np.ndarray, value: float) -> int:
+    """Return the index of the first sample of ``t`` that is >= ``value``.
+
+    :param t: increasing time grid.
+    :param value: time to locate.
+    :return: the index of the first sample at or after ``value``.
+    :raises ValueError: if the grid ends before ``value`` (the grid is too
+        short for this kernel and scattering time).
+    """
+    idx = np.flatnonzero(t >= value)
+    if idx.size == 0:
+        raise ValueError(
+            f"Time grid ends at {t[-1]:g}, before the kernel feature at "
+            f"{value:g}; the grid is too short for this kernel and tau."
+        )
+    return int(idx[0])
+
+
 def _smooth(
     fn1: np.ndarray,
     fn2: np.ndarray,
@@ -251,8 +269,8 @@ class ThickExpKernel(Kernel):
         np.seterr(**old_settings)
 
         pbfmax = x0 + np.pi**2 * tau / 24
-        pbfmax_idx = np.where(t >= pbfmax)[0][0]
-        decay_start_idx = np.where(t >= pbfmax + expdelay * tau)[0][0]
+        pbfmax_idx = _first_index_at_or_after(t, pbfmax)
+        decay_start_idx = _first_index_at_or_after(t, pbfmax + expdelay * tau)
         decay_amp = h1[decay_start_idx]
         decay_time = t[decay_start_idx]
 
@@ -286,8 +304,8 @@ class UniformExpKernel(Kernel):
         np.seterr(**old_settings)
 
         pbfmax = x0 + np.pi**2 * tau / 10
-        pbfmax_idx = np.where(t >= pbfmax)[0][0]
-        decay_start_idx = np.where(t >= pbfmax + expdelay * tau)[0][0]
+        pbfmax_idx = _first_index_at_or_after(t, pbfmax)
+        decay_start_idx = _first_index_at_or_after(t, pbfmax + expdelay * tau)
         decay_amp = h1[decay_start_idx]
         decay_time = t[decay_start_idx]
 

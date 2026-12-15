@@ -660,6 +660,21 @@ class FigureOfMeritEvaluator:
         )
 
 
+def _local_tau_step(taus: NDArray[np.float64], tau: float) -> float:
+    """Return the spacing of the trial-tau grid around ``tau``.
+
+    On a non-uniform grid (e.g. logarithmic) the step differs along the
+    grid, so the step of the interval containing ``tau`` is used.
+
+    :param taus: increasing trial scattering times.
+    :param tau: scattering time at which to evaluate the grid step.
+    :return: the width of the grid interval containing ``tau`` (the nearest
+        end interval if ``tau`` lies outside the grid).
+    """
+    idx = int(np.clip(np.searchsorted(taus, tau), 1, len(taus) - 1))
+    return float(taus[idx] - taus[idx - 1])
+
+
 class TauSearchAnalyzer:
     """Determine the best tau from a sequence of CLEAN results.
 
@@ -818,6 +833,13 @@ class TauSearchAnalyzer:
             when the results carry it. Both are NaN if no FOM gave an
             estimate.
         """
+        if len(results) < 2:
+            self.logger.warning(
+                "At least two trial taus are needed to estimate the best tau."
+            )
+            return self._with_reliability(
+                TauEstimate(best_tau=np.nan, uncertainty=np.nan), results
+            )
         self._warn_unresolved_taus(results)
         taus, fom_series = self.build_series(results)
 
@@ -917,7 +939,7 @@ class TauSearchAnalyzer:
                 (fom_tau_estimates - fom_wt_mean_tau) ** 2, weights=weights
             )
         )
-        d_tau = taus[1] - taus[0]
+        d_tau = _local_tau_step(taus, fom_wt_mean_tau)
         wt_err = np.sqrt(
             fom_wt_std_tau**2
             + d_tau**2

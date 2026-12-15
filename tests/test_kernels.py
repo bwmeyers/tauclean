@@ -110,3 +110,11 @@ def test_periodic_kernel_falls_back_on_nonuniform_grid() -> None:
     single = get_kernel("thin", periodic=False)(x, 2.0)
 
     np.testing.assert_allclose(periodic, single)
+
+
+@pytest.mark.parametrize("name", ["thick_exp", "uniform_exp"])
+def test_exp_kernels_reject_a_grid_shorter_than_the_kernel(name: str) -> None:
+    x = np.linspace(0.0, 5.0, 64)
+
+    with pytest.raises(ValueError, match="too short"):
+        get_kernel(name, periodic=False)(x, 50.0)
