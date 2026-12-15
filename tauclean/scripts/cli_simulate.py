@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -257,12 +259,14 @@ def plot_simulated(
     freq: float | None = None,
     bw: float | None = None,
     save: bool = False,
+    output_dir: str | os.PathLike[str] = ".",
 ) -> None:
     """Plot the simulated data in the desired units.
 
     Shows the intrinsic pulse, the PBF, the scattered profile and the noisy
     observed profile. The figure is shown, or saved to
-    ``simulated-profile_<pbftype>-tau<tau>.png`` if ``save`` is true.
+    ``simulated-profile_<pbftype>-tau<tau>.png`` in ``output_dir`` if
+    ``save`` is true.
 
     :param intrinsic: intrinsic emission profile.
     :param kernel: scattering kernel (PBF) used.
@@ -282,6 +286,7 @@ def plot_simulated(
         annotation).
     :param bw: observing bandwidth, in GHz (only used in the annotation).
     :param save: whether to save the plot to disk rather than show it.
+    :param output_dir: directory to save the plot to, created if needed.
     """
     nbins = len(intrinsic)
 
@@ -392,8 +397,10 @@ def plot_simulated(
 
     plt.subplots_adjust(wspace=0.25)
     if save:
+        directory = Path(output_dir)
+        directory.mkdir(parents=True, exist_ok=True)
         plt.savefig(
-            f"simulated-profile_{pbftype}-tau{tau:g}.png",
+            directory / f"simulated-profile_{pbftype}-tau{tau:g}.png",
             dpi=300,
             bbox_inches="tight",
         )
@@ -408,10 +415,11 @@ def write_data(
     observed: np.ndarray,
     pbftype: str,
     tau: float,
+    output_dir: str | os.PathLike[str] = ".",
 ) -> None:
     """Write all of the simulated results to text files.
 
-    Four single-column files are written to the current directory:
+    Four single-column files are written to ``output_dir``:
     ``sim-intrinsic_<pbftype>-tau<tau>.txt``,
     ``sim-kernel_<pbftype>-tau<tau>.txt``,
     ``sim-scattered_<pbftype>-tau<tau>.txt`` and
@@ -434,16 +442,19 @@ def write_data(
         profile).
     :param pbftype: pulse broadening function type.
     :param tau: pulse broadening time scale, in ms.
+    :param output_dir: directory to write the files to, created if needed.
     """
-    np.savetxt(f"sim-intrinsic_{pbftype}-tau{tau:g}.txt", intrinsic)
-    np.savetxt(f"sim-kernel_{pbftype}-tau{tau:g}.txt", kernel)
-    np.savetxt(f"sim-scattered_{pbftype}-tau{tau:g}.txt", scattered)
-    np.savetxt(f"sim-profile_{pbftype}-tau{tau:g}.txt", observed)
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = f"{pbftype}-tau{tau:g}"
+    np.savetxt(directory / f"sim-intrinsic_{stem}.txt", intrinsic)
+    np.savetxt(directory / f"sim-kernel_{stem}.txt", kernel)
+    np.savetxt(directory / f"sim-scattered_{stem}.txt", scattered)
+    np.savetxt(directory / f"sim-profile_{stem}.txt", observed)
 
     logger.info(
-        "Wrote final scattered profile to: sim-profile_%s-tau%g.txt",
-        pbftype,
-        tau,
+        "Wrote final scattered profile to: %s",
+        directory / f"sim-profile_{stem}.txt",
     )
 
 
@@ -457,7 +468,7 @@ def main() -> None:
 
     .. code-block:: console
 
-        simulate -n 1024 -m 500 -w 20 -a 1 -t 5 -p 100 -s 100 --write
+        simulate -N 1024 -m 500 -w 20 -a 1 -t 5 -p 100 --snr 100 --write
 
     :raises SystemExit: if an unknown x-axis unit is requested.
     """
@@ -466,10 +477,16 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "-n", type=int, default=2048, help="number of profile bins"
+        "-N",
+        "--nbins",
+        type=int,
+        default=2048,
+        help="number of profile bins",
     )
     parser.add_argument(
         "-m",
+        "--positions",
+        metavar="POSITION",
         nargs="+",
         type=int,
         required=True,
@@ -477,6 +494,8 @@ def main() -> None:
     )
     parser.add_argument(
         "-w",
+        "--widths",
+        metavar="WIDTH",
         nargs="+",
         type=float,
         required=True,
@@ -484,6 +503,8 @@ def main() -> None:
     )
     parser.add_argument(
         "-a",
+        "--amplitudes",
+        metavar="AMPLITUDE",
         nargs="+",
         type=float,
         required=True,
@@ -491,10 +512,11 @@ def main() -> None:
     )
     parser.add_argument(
         "-k",
-        metavar="pbf",
+        "--kernel",
+        metavar="PBF_TYPE",
         default="thin",
         choices=KernelRegistry.choices(),
-        help="The type of PBF kernel to use during the deconvolution. "
+        help="The type of PBF kernel to scatter the pulse with. "
         "A '_exp' suffix implies a modified PBF that asymptotes to a "
         "thin-screen approximation at large times.",
     )
@@ -505,10 +527,20 @@ def main() -> None:
         "pulse period (the default, since pulse profiles are cyclic).",
     )
     parser.add_argument(
-        "-t", type=float, default=5.0, help="scattering time scale (in ms)"
+        "-t",
+        "--tau",
+        metavar="TAU",
+        type=float,
+        default=5.0,
+        help="scattering time scale (in ms)",
     )
     parser.add_argument(
-        "-p", type=float, default=100.0, help="pulsar period (in ms)"
+        "-p",
+        "--period",
+        metavar="PERIOD",
+        type=float,
+        default=100.0,
+        help="pulsar period (in ms)",
     )
     parser.add_argument(
         "-d",
@@ -516,47 +548,66 @@ def main() -> None:
         metavar="DM",
         type=float,
         default=0.0,
-        help="pulsar dispersion measure (in pc/cm^3) - use zero to simulate "
-        "coherent de-dispersion",
+        help="pulsar dispersion measure (in pc/cm^3). Sets the DM smearing "
+        "across the lowest channel (ignored with --coherent).",
+    )
+    parser.add_argument(
+        "--coherent",
+        action="store_true",
+        default=False,
+        help="simulate coherently de-dispersed data: no intra-channel "
+        "dispersive smearing, so the DM, frequency, bandwidth and channel "
+        "options are not used.",
     )
     parser.add_argument(
         "-f",
         "--freq",
-        metavar="freq",
+        metavar="FREQ",
         type=float,
         default=1.4,
         help="centre observing frequency (in GHz)",
     )
     parser.add_argument(
         "-b",
-        "--bw",
+        "--bandwidth",
         metavar="BW",
         type=float,
         default=0.256,
         help="observing bandwidth (in GHz)",
     )
     parser.add_argument(
-        "--nchan", type=int, default=1024, help="number of frequency channels"
+        "-n",
+        "--nchan",
+        type=int,
+        default=1024,
+        help="number of frequency channels",
     )
     parser.add_argument(
-        "--native_dt",
+        "--native-dt",
+        metavar="NATIVE_TIME_RES",
         type=float,
         default=0.0,
         help="backend time averaging before folding, in microseconds "
         "(0 = not included in the smoothing of the simulated profile)",
     )
     parser.add_argument(
-        "--post_dt",
+        "--post-dt",
+        metavar="POST_DET_TIME",
         type=float,
         default=0.0,
         help="additional post-detection time averaging, in microseconds "
         "(0 = none)",
     )
     parser.add_argument(
-        "-s", type=float, default=500.0, help="Desired signal-to-noise ratio"
+        "--snr",
+        metavar="SNR",
+        type=float,
+        default=500.0,
+        help="Desired signal-to-noise ratio",
     )
     parser.add_argument(
         "-x",
+        "--xunit",
         default="time",
         choices=["time", "phase", "bins"],
         help="plot x-axis units",
@@ -569,7 +620,15 @@ def main() -> None:
         "a simulation can be reproduced.",
     )
     parser.add_argument(
-        "--saveplot",
+        "-O",
+        "--outdir",
+        metavar="DIR",
+        default=".",
+        help="Directory to write the plot and data files to (created if it "
+        "does not exist).",
+    )
+    parser.add_argument(
+        "--save-plot",
         action="store_true",
         default=False,
         help="Switch to save plot to disk rather than just show",
@@ -593,47 +652,54 @@ def main() -> None:
     ch.setFormatter(formatter)
     logger.addHandler(ch)
 
-    if len(args.w) != len(args.m):
+    if len(args.widths) != len(args.positions):
         logger.warning(
             "Provided different number of widths than positions, selecting "
             "first width"
         )
-        args.w = [args.w[0]]
+        args.widths = [args.widths[0]]
 
-    if len(args.a) != len(args.m):
+    if len(args.amplitudes) != len(args.positions):
         logger.warning(
             "Provided different number of amplitudes than positions, "
             "selecting first amplitude"
         )
-        args.a = [args.a[0]]
+        args.amplitudes = [args.amplitudes[0]]
 
     # The instrumental response components, applied as the boxcars CLEAN
     # assumes (the DM smearing is that of the lowest, i.e. worst, channel).
     widths = response_widths(
-        args.p,
-        args.n,
+        args.period,
+        args.nbins,
         dm=args.dm,
         freq=args.freq,
-        bw=args.bw,
+        bw=args.bandwidth,
         nchan=args.nchan,
         native_dt_us=args.native_dt,
         post_dt_us=args.post_dt,
+        coherent=args.coherent,
     )
     logger.info("Time sample: %g ms", widths["r_pb_width"])
-    logger.info(
-        "Dispersion smearing in lowest channel: %g ms", widths["r_dm_width"]
-    )
+    if args.coherent:
+        logger.info("Coherently dedispersed: no intra-channel DM smearing")
+    else:
+        logger.info(
+            "Dispersion smearing in lowest channel: %g ms",
+            widths["r_dm_width"],
+        )
     logger.info("Backend time averaging: %g ms", widths["r_av_width"])
     logger.info("Post-detection time averaging: %g ms", widths["r_pd_width"])
 
-    i = create_intrinsic_pulse(args.m, args.w, args.a, nbins=args.n)
+    i = create_intrinsic_pulse(
+        args.positions, args.widths, args.amplitudes, nbins=args.nbins
+    )
     k, s, o = create_scattered_profile(
         i,
-        args.t,
+        args.tau,
         widths=widths,
-        pbftype=args.k,
-        period=args.p,
-        snr=args.s,
+        pbftype=args.kernel,
+        period=args.period,
+        snr=args.snr,
         periodic_kernel=not args.no_periodic_kernel,
         rng=np.random.default_rng(args.seed),
     )
@@ -643,19 +709,20 @@ def main() -> None:
         k,
         s,
         o,
-        args.t,
-        args.k,
-        snr=args.s,
-        period=args.p,
-        xunit=args.x,
+        args.tau,
+        args.kernel,
+        snr=args.snr,
+        period=args.period,
+        xunit=args.xunit,
         dm=args.dm,
         freq=args.freq,
-        bw=args.bw,
-        save=args.saveplot,
+        bw=args.bandwidth,
+        save=args.save_plot,
+        output_dir=args.outdir,
     )
 
     if args.write:
-        write_data(i, k, s, o, args.k, args.t)
+        write_data(i, k, s, o, args.kernel, args.tau, output_dir=args.outdir)
 
 
 if __name__ == "__main__":

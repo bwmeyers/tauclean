@@ -46,7 +46,7 @@ def test_simulate_main_parses_and_writes_data(tmp_path, monkeypatch) -> None:
         "argv",
         [
             "simulate",
-            "-n",
+            "-N",
             "64",
             "-m",
             "20",
@@ -205,7 +205,7 @@ def test_boxcar_simulation_rejects_even_oversample() -> None:
 
 
 def test_simulate_requires_component_arguments(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(sys, "argv", ["simulate", "-n", "64", "-t", "2"])
+    monkeypatch.setattr(sys, "argv", ["simulate", "-N", "64", "-t", "2"])
 
     with pytest.raises(SystemExit) as excinfo:
         cli_simulate.main()
@@ -230,3 +230,83 @@ def test_simulation_is_reproducible_with_an_rng() -> None:
 
     np.testing.assert_array_equal(first, second)
     assert not np.array_equal(first, other)
+
+
+def test_simulate_options_reach_the_core_code(tmp_path, monkeypatch) -> None:
+    captured: dict[str, object] = {}
+    original = cli_simulate.create_scattered_profile
+
+    def spy(intrinsic, tau, **kwargs):
+        captured.update(kwargs, tau=tau, nbins=len(intrinsic))
+        return original(intrinsic, tau, **kwargs)
+
+    monkeypatch.setattr(cli_simulate, "create_scattered_profile", spy)
+    monkeypatch.setattr(
+        cli_simulate, "plot_simulated", lambda *args, **kwargs: None
+    )
+    out = tmp_path / "sims"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "simulate",
+            *["--nbins", "64"],
+            *["--positions", "20"],
+            *["--widths", "3"],
+            *["--amplitudes", "1"],
+            *["--kernel", "thick"],
+            *["--tau", "2"],
+            *["--period", "64"],
+            *["--dm", "50"],
+            *["--freq", "0.154"],
+            *["--bandwidth", "0.03072"],
+            *["--nchan", "3072"],
+            *["--native-dt", "200"],
+            *["--post-dt", "300"],
+            *["--snr", "80"],
+            *["--outdir", str(out)],
+            "--write",
+        ],
+    )
+
+    cli_simulate.main()
+
+    widths = captured["widths"]
+    assert captured["nbins"] == 64
+    assert captured["tau"] == 2.0
+    assert captured["pbftype"] == "thick"
+    assert captured["period"] == 64.0
+    assert captured["snr"] == 80.0
+    assert widths["r_dm_width"] > 0
+    assert widths["r_av_width"] == pytest.approx(0.2)
+    assert widths["r_pd_width"] == pytest.approx(0.3)
+    assert (out / "sim-profile_thick-tau2.txt").exists()
+
+
+def test_simulate_coherent_removes_dm_smearing(monkeypatch) -> None:
+    widths: dict[str, float] = {}
+    original = cli_simulate.response_widths
+
+    def spy(*args, **kwargs):
+        result = original(*args, **kwargs)
+        widths.update(result)
+        return result
+
+    monkeypatch.setattr(cli_simulate, "response_widths", spy)
+    monkeypatch.setattr(
+        cli_simulate, "plot_simulated", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            *["simulate", "-N", "64", "-m", "20", "-w", "3", "-a", "1"],
+            "-d",
+            "50",
+            "--coherent",
+        ],
+    )
+
+    cli_simulate.main()
+
+    assert widths["r_dm_width"] == 0.0

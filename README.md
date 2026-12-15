@@ -23,22 +23,23 @@ Included in package are two scripts:
 Primarily for testing purposes, the `simulate` script will go through the nominal steps taken in the CLEAN code itself
 to produce a scattered pulsar profile by convolving the user-described intrinsic pulse profile with a specified
 scattering kernel and with the instrumental response that `tauclean` assumes (see below): the DM smearing across the
-lowest channel, backend time averaging (`--native_dt`) and post-detection averaging (`--post_dt`), each a boxcar,
+lowest channel, backend time averaging (`--native-dt`) and post-detection averaging (`--post-dt`), each a boxcar,
 followed by integration over each profile bin.
 
 An example use case would be:
 
 ```bash
-simulate -n 1024 -p 500 -m 500 -a 12 -w 10 -k thin -t 20.0
+simulate -N 1024 -p 500 -m 500 -a 12 -w 10 -k thin -t 20.0
 ```
 
 which will create a 1024-bin profile (500 ms period) with a single Gaussian component profile centered at bin 500 with
 an amplitude of 12 and a width of 10 bins. This "intrinsic" profile is then convolved with a thin screen scattering
 kernel with a pulse broadening time scale (tau) of 20 ms to produce the final scattered profile. There are also options
-to specify the desired signal-to-noise ratio of the output profile, as well as describe residual dispersion smearing
-incurred when using incoherent dedispersion (`-d/--dm`, `-f/--freq`, `-b/--bw`, `--nchan`; in the above case the
-default DM is zero, i.e. coherently dedispersed data, so there is no residual smearing). The profile is treated as
-cyclic, so the scattering tail wraps from the end of the profile back to its start.
+to specify the desired signal-to-noise ratio of the output profile (`--snr`), as well as describe residual dispersion
+smearing incurred when using incoherent dedispersion (`-d/--dm`, `-f/--freq`, `-b/--bandwidth`, `-n/--nchan`; in the
+above case the default DM is zero, i.e. coherently dedispersed data, so there is no residual smearing). These options
+are spelled the same as in `tauclean`, and `-O/--outdir` sets where the plot (`--save-plot`) and data (`--write`)
+files go. The profile is treated as cyclic, so the scattering tail wraps from the end of the profile back to its start.
 
 ### `tauclean`
 
