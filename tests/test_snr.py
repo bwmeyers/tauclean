@@ -59,8 +59,8 @@ def test_estimate_snr_undefined_without_a_noise_estimate(off_rms) -> None:
 def test_notes_say_how_far_to_trust_the_result() -> None:
     assert "reliable" in SnrEstimate(80, 8, "reliable").note()
     marginal = SnrEstimate(30, 4, "marginal").note()
-    assert "biased low" in marginal and "lower limit" in marginal
-    assert "Do not rely" in SnrEstimate(8, 1, "unreliable").note()
+    assert "marginal" in marginal and "biased low" in marginal
+    assert "dubious" in SnrEstimate(8, 1, "unreliable").note()
     assert SnrEstimate(80, 8, "reliable").trusted
     assert not SnrEstimate(30, 4, "marginal").trusted
 
