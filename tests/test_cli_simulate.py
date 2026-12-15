@@ -202,3 +202,31 @@ def test_boxcar_simulation_rejects_even_oversample() -> None:
             period=64.0,
             oversample=4,
         )
+
+
+def test_simulate_requires_component_arguments(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(sys, "argv", ["simulate", "-n", "64", "-t", "2"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_simulate.main()
+
+    assert excinfo.value.code == 2
+    assert "required" in capsys.readouterr().err
+
+
+def test_simulation_is_reproducible_with_an_rng() -> None:
+    intrinsic = create_intrinsic_pulse([20], [3.0], [1.0], nbins=64)
+    kwargs = {"tau": 2.0, "rest_width": 1.0, "period": 64.0, "snr": 50.0}
+
+    first = create_scattered_profile(
+        intrinsic, rng=np.random.default_rng(7), **kwargs
+    )[2]
+    second = create_scattered_profile(
+        intrinsic, rng=np.random.default_rng(7), **kwargs
+    )[2]
+    other = create_scattered_profile(
+        intrinsic, rng=np.random.default_rng(8), **kwargs
+    )[2]
+
+    np.testing.assert_array_equal(first, second)
+    assert not np.array_equal(first, other)

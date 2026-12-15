@@ -22,9 +22,6 @@ from ..kernels import Kernel, KernelRegistry, get_kernel
 from ..response import gaussian, response_widths
 
 logger = logging.getLogger(__name__)
-# Set the seed for numpy's random functions so that the same result can be
-# retrieved each time
-np.random.seed(12345)
 
 
 def create_intrinsic_pulse(
@@ -147,6 +144,7 @@ def create_scattered_profile(
     periodic_kernel: bool = True,
     widths: dict[str, float] | None = None,
     oversample: int = 15,
+    rng: np.random.Generator | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Scatter an intrinsic profile with a PBF, then add noise.
 
@@ -188,6 +186,9 @@ def create_scattered_profile(
         ``rest_width``.
     :param oversample: number of fine-grid cells per profile bin used for the
         boxcar model (should be odd so bins are centred on a cell).
+    :param rng: random number generator used for the noise. If omitted, the
+        global NumPy random state is used, so callers can seed it with
+        ``np.random.seed``.
     :return: the PBF (normalised to unit area), the noise-free scattered
         profile and the scattered profile with noise added.
     :raises ValueError: if neither ``widths`` nor ``rest_width`` is given, or
@@ -234,7 +235,8 @@ def create_scattered_profile(
 
     # Add noise to produce a profile with approximately the signal-to-noise
     # ratio desired
-    observed = np.copy(scattered) + np.random.normal(
+    noise_source = np.random if rng is None else rng
+    observed = np.copy(scattered) + noise_source.normal(
         0, scattered.max() / snr, scattered.size
     )
 
@@ -470,23 +472,29 @@ def main() -> None:
         "-m",
         nargs="+",
         type=int,
+        required=True,
         help="centre positions of gaussian components (in bins)",
     )
     parser.add_argument(
         "-w",
         nargs="+",
         type=float,
+        required=True,
         help="widths (std. dev.) of gaussian components (in bins)",
     )
     parser.add_argument(
-        "-a", nargs="+", type=float, help="amplitudes of gaussian components"
+        "-a",
+        nargs="+",
+        type=float,
+        required=True,
+        help="amplitudes of gaussian components",
     )
     parser.add_argument(
         "-k",
         metavar="pbf",
         default="thin",
         choices=KernelRegistry.choices(),
-        help="The type of PBF kernel to use during the deconvolution."
+        help="The type of PBF kernel to use during the deconvolution. "
         "A '_exp' suffix implies a modified PBF that asymptotes to a "
         "thin-screen approximation at large times.",
     )
@@ -552,6 +560,13 @@ def main() -> None:
         default="time",
         choices=["time", "phase", "bins"],
         help="plot x-axis units",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=12345,
+        help="Seed for the random number generator that draws the noise, so "
+        "a simulation can be reproduced.",
     )
     parser.add_argument(
         "--saveplot",
@@ -620,6 +635,7 @@ def main() -> None:
         period=args.p,
         snr=args.s,
         periodic_kernel=not args.no_periodic_kernel,
+        rng=np.random.default_rng(args.seed),
     )
 
     plot_simulated(
