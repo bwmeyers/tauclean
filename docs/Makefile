@@ -2,7 +2,9 @@
 
 # You can set these variables from the command line.
 SPHINXOPTS    ?=
-SPHINXBUILD   ?= sphinx-build
+# Use sphinx-build from the active environment if there is one, otherwise run
+# it through uv (which uses the project's `docs` dependency group).
+SPHINXBUILD   ?= $(or $(shell command -v sphinx-build 2>/dev/null),uv run --group docs sphinx-build)
 PAPER         ?=
 BUILDDIR      ?= _build
 

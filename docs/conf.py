@@ -34,7 +34,6 @@ html_theme = "sphinx_rtd_theme"
 # Theme options
 html_theme_options = {
     "logo_only": False,
-    "display_version": True,
     "prev_next_buttons_location": "bottom",
     "style_nav_header_background": "#2980b3",
 }
