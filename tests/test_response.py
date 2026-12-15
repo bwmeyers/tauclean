@@ -429,3 +429,16 @@ def test_instrumental_response_fwhm_matches_widest_boxcar() -> None:
 def test_instrumental_response_fwhm_rejects_all_zero() -> None:
     with pytest.raises(ValueError):
         instrumental_response_fwhm(PERIOD_MS, 0.0, 0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("nbins", [255, 256, 257])
+def test_restoring_function_peaks_on_the_central_bin(nbins: int) -> None:
+    rest = get_restoring_function(
+        np.zeros(nbins), PERIOD_MS, 4 * PERIOD_MS / nbins
+    )
+
+    assert np.argmax(rest) == nbins // 2
+    # Symmetric about the peak bin, so no sub-bin offset (and no ties).
+    for k in (1, 2, 5):
+        assert rest[nbins // 2 - k] == pytest.approx(rest[nbins // 2 + k])
+    assert rest[nbins // 2] > rest[nbins // 2 + 1]

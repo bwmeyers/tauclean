@@ -520,7 +520,13 @@ def get_restoring_function(
 
     upfact = 10
     nbins = upfact * len(profile)
-    x = pulse_period * np.linspace(-0.5, 0.5, nbins, endpoint=False)
+    # Time axis whose every ``upfact``-th sample is a bin centre, with zero at
+    # bin ``len(profile) // 2`` (where ``reconstruct`` expects the peak). For
+    # an odd number of bins this differs from a symmetric span of the period,
+    # which would put the peak half a bin off a sample and make the peak
+    # location depend on rounding.
+    bin_width_ms = pulse_period / len(profile)
+    x = bin_width_ms * (np.arange(nbins) / upfact - len(profile) // 2)
     sigma = _fwhm_to_sigma(inst_resp_width)
     # Sum neighbouring periods so the Gaussian tails wrap around the cycle.
     rest_func = sum(
