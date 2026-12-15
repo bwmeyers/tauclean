@@ -17,6 +17,7 @@ from ..kernels import KernelRegistry, get_kernel
 from ..response import (
     get_instrumental_response,
     get_restoring_function,
+    instrumental_response_fwhm,
     response_widths,
 )
 
@@ -437,12 +438,18 @@ def execute_tauclean(args):
         fast=args.fast_response,
         **widths,
     )
-    restoring_fn = get_restoring_function(data, args.period, inst_resp_width)
+    inst_resp_fwhm = instrumental_response_fwhm(args.period, **widths)
+    restoring_fn = get_restoring_function(data, args.period, inst_resp_fwhm)
 
     logger.info(
-        "Effective instrumental response width: %g ms", inst_resp_width
+        "Effective instrumental response width (area/peak): %g ms",
+        inst_resp_width,
     )
-    logger.info("Restoring function (Gaussian) width: %g ms", inst_resp_width)
+    logger.info(
+        "Restoring function (Gaussian) FWHM, matched to the response FWHM: "
+        "%g ms",
+        inst_resp_fwhm,
+    )
 
     kernel = get_kernel(args.kernel, periodic=not args.no_periodic_kernel)
 
@@ -546,7 +553,7 @@ def execute_tauclean(args):
                 args.period,
                 components=plot_resp_components,
                 restoring_func=restoring_fn,
-                restoring_width=inst_resp_width,
+                restoring_width=inst_resp_fwhm,
             )
         except ValueError as e:
             logger.warning("Could not plot instrumental response: %s", e)

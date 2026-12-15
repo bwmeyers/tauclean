@@ -36,12 +36,47 @@ class ResponseComponent:
     response: np.ndarray
 
 
-def _equivalent_width_to_sigma(width: float) -> float:
-    """Convert area/peak equivalent width to Gaussian sigma.
+_UPSCALE_FACTOR = 10
+_FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
-    For a unit-area Gaussian, area/peak = sqrt(2*pi)*sigma.
+
+def _fwhm_to_sigma(fwhm: float) -> float:
+    """Convert a full width at half maximum to Gaussian sigma."""
+    return fwhm / _FWHM_PER_SIGMA
+
+
+def response_fwhm(response: np.ndarray, pulse_period: float) -> float:
+    """Full width at half maximum (ms) of a sampled instrumental response.
+
+    ``response`` is periodic and may peak anywhere (the output of
+    :func:`get_instrumental_response` is centred on ``size // 2``). The
+    half-maximum crossings either side of the peak are located by linear
+    interpolation between samples, walking outwards with wrap-around.
     """
-    return width / np.sqrt(2 * np.pi)
+    response = np.asarray(response, dtype=float)
+    n = response.size
+    peak_idx = int(np.argmax(response))
+    peak = response[peak_idx]
+    if n < 2 or not np.isfinite(peak) or peak <= 0:
+        raise ValueError("Response must have a finite positive peak.")
+    half = 0.5 * peak
+    rolled = np.roll(response, n // 2 - peak_idx)
+    centre = n // 2
+
+    def _crossing(step: int) -> float:
+        i = centre
+        for _ in range(n // 2):
+            nxt = i + step
+            if not 0 <= nxt < n:
+                break
+            if rolled[nxt] < half:
+                frac = (rolled[i] - half) / (rolled[i] - rolled[nxt])
+                return abs(i - centre) + frac
+            i = nxt
+        return float(n // 2)
+
+    width_bins = _crossing(-1) + _crossing(+1)
+    return width_bins * pulse_period / n
 
 
 def gaussian(x, mu: float = 0, sigma: float = 1) -> np.ndarray:
@@ -157,7 +192,6 @@ def get_instrumental_response(
     ``len(profile) // 2``; use :func:`tauclean.circular.center_to_origin` to
     move the zero lag to index 0 before circularly convolving with a profile.
     """
-    upscale_factor = 10
 
     if fast:
         decimated_resp = np.zeros_like(profile)
@@ -204,7 +238,7 @@ def get_instrumental_response(
                 pulse_period,
             )
     narrowest_element = min(elements)
-    oversamp_nbins = int(upscale_factor * (pulse_period / narrowest_element))
+    oversamp_nbins = int(_UPSCALE_FACTOR * (pulse_period / narrowest_element))
     oversamp_dt = pulse_period / oversamp_nbins
     logger.debug("Upsampled nbins=%s & dt=%sms", oversamp_nbins, oversamp_dt)
 
@@ -261,20 +295,56 @@ def get_instrumental_response(
     return decimated_resp, resp_width
 
 
+def instrumental_response_fwhm(
+    pulse_period: float,
+    r_dm_width: float,
+    r_pb_width: float,
+    r_av_width: float,
+    r_pd_width: float,
+) -> float:
+    """FWHM (ms) of the instrumental response built from boxcar elements.
+
+    Measured on the finely oversampled response (the same construction as
+    :func:`get_instrumental_response`) rather than the bin-sampled output,
+    since sampling at the profile bin width biases the half-maximum
+    crossings when the response is only a few bins wide.
+    """
+    widths = np.array(
+        [r_dm_width, r_pb_width, r_av_width, r_pd_width], dtype=float
+    )
+    if not np.all(np.isfinite(widths)) or np.any(widths < 0):
+        raise ValueError("Response widths must be finite and >= 0.")
+    widths = widths[widths > 0]
+    if widths.size == 0:
+        raise ValueError(
+            "At least one instrumental response width must be > 0."
+        )
+    nbins = int(_UPSCALE_FACTOR * (pulse_period / widths.min()))
+    dt = pulse_period / nbins
+    response = None
+    for width in widths:
+        n = min(nbins, max(1, int(np.round(width / dt))))
+        box = np.zeros(nbins)
+        box[np.arange(-(n // 2), -(n // 2) + n) % nbins] = 1
+        response = box if response is None else circ_convolve(response, box)
+    return response_fwhm(response, pulse_period)
+
+
 def get_restoring_function(
     profile: np.ndarray,
     pulse_period: float,
-    inst_resp_width: float,
+    inst_resp_fwhm: float,
 ) -> np.ndarray:
     """Generate the restoring function for pulse shape reconstruction.
 
-    The provided ``inst_resp_width`` is interpreted as an equivalent width
-    defined as area/peak of the instrumental response. This is converted to
-    Gaussian sigma via sigma = width / sqrt(2*pi). The width is floored at
-    the profile's native bin width, since a restoring function narrower
-    than one bin cannot meaningfully smooth the per-bin CLEAN components
-    and produces a jagged reconstruction.
+    As in classic CLEAN, the restoring function is a Gaussian whose full
+    width at half maximum equals that of the resolution being retained, here
+    the instrumental response (see :func:`response_fwhm`). The FWHM is
+    floored at the profile's native bin width, since a restoring function
+    narrower than one bin cannot meaningfully smooth the per-bin CLEAN
+    components and produces a jagged reconstruction.
     """
+    inst_resp_width = inst_resp_fwhm
     if not np.isfinite(inst_resp_width) or inst_resp_width <= 0:
         raise ValueError("Instrumental response width must be finite and > 0.")
 
@@ -291,7 +361,7 @@ def get_restoring_function(
     upfact = 10
     nbins = upfact * len(profile)
     x = pulse_period * np.linspace(-0.5, 0.5, nbins, endpoint=False)
-    sigma = _equivalent_width_to_sigma(inst_resp_width)
+    sigma = _fwhm_to_sigma(inst_resp_width)
     # Sum neighbouring periods so the Gaussian tails wrap around the cycle.
     rest_func = sum(
         gaussian(x, mu=k * pulse_period, sigma=sigma) for k in (-1, 0, 1)

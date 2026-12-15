@@ -515,7 +515,7 @@ def plot_instrumental_response(
     :param restoring_func: the restoring function, as returned by
         ``get_restoring_function()``. If provided, it is plotted alongside
         the instrumental response on a second panel.
-    :param restoring_width: the equivalent width (area/peak) of the
+    :param restoring_width: the FWHM of the
         restoring function, in ms, used in the legend label. Required if
         ``restoring_func`` is provided.
     :param filename: path to save the resulting figure to.
@@ -559,7 +559,7 @@ def plot_instrumental_response(
         )
         label = "Restoring function"
         if restoring_width is not None:
-            label += f" (width={restoring_width:.3g} ms)"
+            label += f" (FWHM={restoring_width:.3g} ms)"
         rax.plot(x, shifted, color="C1", lw=2, label=label)
         rax.plot(
             x,

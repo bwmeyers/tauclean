@@ -54,7 +54,9 @@ from .response import (
     gaussian,
     get_instrumental_response,
     get_restoring_function,
+    instrumental_response_fwhm,
     reconstruct,
+    response_fwhm,
     response_widths,
 )
 
@@ -94,7 +96,9 @@ __all__ = [
     "get_instrumental_response",
     "get_kernel",
     "get_restoring_function",
+    "instrumental_response_fwhm",
     "reconstruct",
+    "response_fwhm",
     "response_widths",
 ]
 

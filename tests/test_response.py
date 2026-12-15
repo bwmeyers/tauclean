@@ -9,7 +9,9 @@ from tauclean.response import (
     ResponseComponent,
     get_instrumental_response,
     get_restoring_function,
+    instrumental_response_fwhm,
     reconstruct,
+    response_fwhm,
 )
 
 PERIOD_MS = 500.0
@@ -245,15 +247,23 @@ def test_fast_mode_returns_delta_at_profile_peak() -> None:
     assert np.isclose(resp_width, DT_MS)
 
 
-def test_get_restoring_function_uses_equivalent_width_policy() -> None:
+def test_get_restoring_function_matches_requested_fwhm() -> None:
     profile = _profile_with_peak()
-    inst_width = 4.0
+    fwhm = 4.0
 
-    rest_func = get_restoring_function(profile, PERIOD_MS, inst_width)
-    effective_width = _effective_width(rest_func)
+    rest_func = get_restoring_function(profile, PERIOD_MS, fwhm)
 
     assert np.isclose(_area(rest_func), 1.0, rtol=2e-3)
-    assert np.isclose(effective_width, inst_width, rtol=5e-2)
+    assert np.isclose(response_fwhm(rest_func, PERIOD_MS), fwhm, rtol=2e-2)
+
+
+def test_response_fwhm_of_boxcar_is_its_width() -> None:
+    profile = np.zeros(NBINS)
+    response, _ = get_instrumental_response(
+        profile, PERIOD_MS, 0.0, 8 * DT_MS, 0.0, 0.0
+    )
+
+    assert np.isclose(response_fwhm(response, PERIOD_MS), 8 * DT_MS, rtol=0.1)
 
 
 def test_get_restoring_function_rejects_invalid_width() -> None:
@@ -406,3 +416,14 @@ def test_response_widths_feed_get_instrumental_response() -> None:
 
     assert response.shape == profile.shape
     assert width > 0
+
+
+def test_instrumental_response_fwhm_matches_widest_boxcar() -> None:
+    fwhm = instrumental_response_fwhm(PERIOD_MS, 0.62, 0.25, 0.1, 0.0)
+
+    assert np.isclose(fwhm, 0.619, rtol=0.02)
+
+
+def test_instrumental_response_fwhm_rejects_all_zero() -> None:
+    with pytest.raises(ValueError):
+        instrumental_response_fwhm(PERIOD_MS, 0.0, 0.0, 0.0, 0.0)
