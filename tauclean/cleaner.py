@@ -1,4 +1,8 @@
-"""Canonical object-oriented cleaner service."""
+"""Canonical object-oriented CLEAN service.
+
+Provides :class:`Cleaner`, which runs CLEAN at one trial scattering time, and
+:class:`CleanResult`, which holds its output.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,7 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from .circular import (
     bin_grid,
@@ -40,30 +45,63 @@ if not logger.handlers:
 
 @dataclass
 class CleanResult:
-    """Typed output for a single CLEAN run at one tau value."""
+    """Typed output for a single CLEAN run at one tau value.
 
-    profile: np.ndarray
+    :param profile: final residual profile (baseline-corrected).
+    :param init_off_rms: initial off-pulse rms.
+    :param init_on_rms: initial on-pulse rms.
+    :param nbins: number of profile bins.
+    :param nbins_on: number of on-pulse bins.
+    :param nbins_off: number of off-pulse bins.
+    :param rest_func: restoring function used.
+    :param inst_resp_func: instrumental response function used.
+    :param tau: trial scattering time (ms).
+    :param pbftype: name of the pulse broadening function kernel used.
+    :param niter: number of CLEAN iterations performed.
+    :param cc: accumulated CLEAN components, one value per bin.
+    :param ncc: number of bins holding a non-zero CLEAN component.
+    :param off_bins: indices of the off-pulse bins.
+    :param on_bins: indices of the on-pulse bins.
+    :param off_rms: off-pulse rms of the final residual.
+    :param off_mean: off-pulse mean of the final residual.
+    :param on_rms: on-pulse rms of the final residual.
+    :param on_mean: on-pulse mean of the final residual.
+    :param total_mean: mean of the final residual over all bins.
+    :param total_rms: rms of the final residual over all bins.
+    :param recon: reconstructed (deconvolved) profile, the CLEAN components
+        convolved with the restoring function.
+    :param threshold: CLEAN stopping threshold, in off-pulse rms.
+    :param profile_data: the :class:`~tauclean.profile.ProfileData` that was
+        cleaned.
+    :param figures_of_merit: the figures of merit of this run.
+    :param component_history: per-iteration components, or ``None`` when not
+        tracked.
+    :param periodic_kernel: whether the kernel was periodic.
+    :param snr: peak S/N estimate of the input profile, if computed.
+    """
+
+    profile: NDArray[np.float64]
     init_off_rms: float
     init_on_rms: float
     nbins: int
     nbins_on: int
     nbins_off: int
-    rest_func: np.ndarray
-    inst_resp_func: np.ndarray
+    rest_func: NDArray[np.float64]
+    inst_resp_func: NDArray[np.float64]
     tau: float
     pbftype: str
     niter: int
-    cc: np.ndarray
+    cc: NDArray[np.float64]
     ncc: int
-    off_bins: np.ndarray
-    on_bins: np.ndarray
+    off_bins: NDArray[np.intp]
+    on_bins: NDArray[np.intp]
     off_rms: float
     off_mean: float
     on_rms: float
     on_mean: float
     total_mean: float
     total_rms: float
-    recon: np.ndarray
+    recon: NDArray[np.float64]
     threshold: float
     profile_data: ProfileData
     figures_of_merit: FigureOfMeritSet
@@ -73,24 +111,64 @@ class CleanResult:
 
     @property
     def nf(self) -> int:
+        """Return the consistence figure of merit."""
         return self.figures_of_merit.consistence
 
     @property
     def fr(self) -> float:
+        """Return the positivity figure of merit."""
         return self.figures_of_merit.positivity
 
     @property
     def gamma(self) -> float:
+        """Return the skewness figure of merit."""
         return self.figures_of_merit.skewness
 
 
 @dataclass
 class Cleaner:
-    """Service class for CLEAN deconvolution at one trial tau."""
+    """Service class for CLEAN deconvolution at one trial tau.
+
+    :param period: pulse period (ms), used when the data are a bare array.
+    :param rest_func: restoring function, sampled on the profile bins and
+        centred on bin ``nbins // 2``. Defaults to a Gaussian with sigma of
+        twice the bin width.
+    :param inst_resp_func: instrumental response function, sampled on the
+        profile bins and centred on bin ``nbins // 2``. Defaults to a delta
+        function.
+    :param gain: CLEAN loop gain, a finite positive number.
+    :param threshold: stopping threshold, in units of the initial off-pulse
+        rms above the off-pulse mean.
+    :param kernel: propagation kernel (required to :meth:`run`).
+    :param iter_limit: maximum number of CLEAN iterations.
+    :param onpulse_estimator: ``"auto"``, ``"spline"`` or a user-defined
+        on-pulse bin specification.
+    :param component_window: restrict where clean components may be placed:
+        'onpulse'/'on', 'offpulse'/'off', 'all'/'total', or a
+        comma-separated list of 'START-END' bin ranges (end-exclusive).
+        Defaults to no restriction.
+    :param track_components: record every subtracted component on the
+        result.
+    :param logger: logger to use instead of the module logger.
+    :param component_scaling: how the amount subtracted per iteration is
+        set, ``"gain"`` or ``"rms"`` (see the comment on the field).
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean import Cleaner, get_kernel
+
+        rng = np.random.default_rng(0)
+        profile = rng.normal(size=256)
+        profile[100:110] += 10.0
+        cleaner = Cleaner(period=100.0, kernel=get_kernel("thin"))
+        result = cleaner.run(profile, tau=2.0)
+        print(result.niter)
+    """
 
     period: float
-    rest_func: np.ndarray | None = None
-    inst_resp_func: np.ndarray | None = None
+    rest_func: NDArray[np.float64] | None = None
+    inst_resp_func: NDArray[np.float64] | None = None
     gain: float = 0.01
     threshold: float = 3.0
     kernel: Kernel | None = None
@@ -101,16 +179,31 @@ class Cleaner:
     logger: logging.Logger | None = None
     # How the amount subtracted per iteration is set (peak of the unit-peak
     # response placed at the current residual maximum):
-    #   "gain" - ``gain * residual peak``: classic Hogbom CLEAN, so the recorded
-    #            component amplitude is what was subtracted and the step shrinks
-    #            as the residual approaches the stopping threshold (default).
-    #   "rms"  - a fixed ``init_off_rms`` per iteration (the original behaviour).
-    #            Fewer iterations at high S/N, but ``gain`` does not control the
-    #            subtraction, the recorded component weights differ from what was
-    #            subtracted, and the fixed step over-subtracts at large N / tau.
+    #   "gain" - ``gain * residual peak``: classic Hogbom CLEAN, so the
+    #            recorded component amplitude is what was subtracted and the
+    #            step shrinks as the residual approaches the stopping
+    #            threshold (default).
+    #   "rms"  - a fixed ``init_off_rms`` per iteration (the original
+    #            behaviour). Fewer iterations at high S/N, but ``gain`` does
+    #            not control the subtraction, the recorded component weights
+    #            differ from what was subtracted, and the fixed step
+    #            over-subtracts at large N / tau.
     component_scaling: str = "gain"
 
-    def run(self, data: np.ndarray | ProfileData, tau: float) -> CleanResult:
+    def run(
+        self, data: NDArray[np.float64] | ProfileData, tau: float
+    ) -> CleanResult:
+        """Run CLEAN on a profile at one trial scattering time.
+
+        :param data: the pulse profile, as an array of intensities or a
+            :class:`~tauclean.profile.ProfileData`.
+        :param tau: trial scattering time (ms).
+        :return: the :class:`CleanResult` for this ``tau``.
+        :raises ValueError: when ``gain`` or ``component_scaling`` is
+            invalid, ``kernel`` is ``None``, the profile noise properties
+            cannot be initialised, ``component_window`` is invalid, or the
+            CLEAN component is degenerate for this ``tau``.
+        """
         active_logger = self.logger or logger
         fom_evaluator = FigureOfMeritEvaluator(logger=active_logger)
 
@@ -193,8 +286,8 @@ class Cleaner:
 
         if rest_func is None:
             active_logger.warning(
-                "No valid restoring function defined. Assuming a Gaussian with "
-                "sigma = 2x profile time resolution."
+                "No valid restoring function defined. Assuming a "
+                "Gaussian with sigma = 2x profile time resolution."
             )
             rest_func = gaussian(x, x[x.size // 2], 2 * prof_dt)
 
@@ -205,9 +298,7 @@ class Cleaner:
 
         # Circular response with zero lag at index 0: the instrumental
         # response (centred on bin nbins//2) convolved with the kernel.
-        preconv = circ_convolve(
-            center_to_origin(inst_resp_func), filter_guess
-        )
+        preconv = circ_convolve(center_to_origin(inst_resp_func), filter_guess)
         preconv = preconv / np.sum(preconv)
 
         # The response peaks ``peak_lag`` bins after its zero lag (the PBF
@@ -298,7 +389,8 @@ class Cleaner:
 
             if component.size != profile.size:
                 active_logger.error(
-                    "CLEAN component shape (%d) is not the same as the profile (%d)!",
+                    "CLEAN component shape (%d) is not the same as the "
+                    "profile (%d)!",
                     component.size,
                     profile.size,
                 )
@@ -336,7 +428,8 @@ class Cleaner:
             )
         elif niter == 1:
             active_logger.warning(
-                "Clean cycle only lasted 1 iteration - something probably went wrong!"
+                "Clean cycle only lasted 1 iteration - something probably "
+                "went wrong!"
             )
         elif self.iter_limit is not None and niter >= self.iter_limit:
             active_logger.warning(
@@ -413,16 +506,24 @@ _COMPONENT_WINDOW_KEYWORDS = {
 def _parse_component_window(
     spec: str | None,
     nbins: int,
-    on_bins: np.ndarray,
-    off_bins: np.ndarray,
-) -> np.ndarray | None:
+    on_bins: NDArray[np.intp],
+    off_bins: NDArray[np.intp],
+) -> NDArray[np.float64] | None:
     """Resolve a clean-component window spec into a boolean bin mask.
 
     ``spec`` may be one of 'onpulse'/'on', 'offpulse'/'off', 'all'/'total',
     or a comma-separated list of 'START-END' bin ranges (end-exclusive).
     Profiles are cyclic, so a range with START > END wraps through the end of
-    the profile (e.g. '900-100'). Returns None if no restriction is requested 
+    the profile (e.g. '900-100'). Returns None if no restriction is requested
     (i.e. all bins allowed).
+
+    :param spec: the window specification, or ``None`` for no restriction.
+    :param nbins: number of profile bins.
+    :param on_bins: indices of the on-pulse bins.
+    :param off_bins: indices of the off-pulse bins.
+    :return: boolean mask of allowed bins, or ``None`` when unrestricted.
+    :raises ValueError: when the specification is malformed, out of bounds
+        or allows no bins.
     """
     if spec is None:
         return None
@@ -447,8 +548,8 @@ def _parse_component_window(
         if len(parts) != 2:
             raise ValueError(
                 f"Invalid range {r!r} in clean component window specification "
-                f"{spec!r}. Expected 'START-END', comma-separated for multiple "
-                "ranges, or one of 'onpulse'/'on', 'offpulse'/'off', "
+                f"{spec!r}. Expected 'START-END', comma-separated for "
+                "multiple ranges, or one of 'onpulse'/'on', 'offpulse'/'off', "
                 "'all'/'total'."
             )
         try:
@@ -458,9 +559,16 @@ def _parse_component_window(
                 f"Invalid range {r!r} in clean component window specification "
                 f"{spec!r}: bounds must be integers."
             )
-        if start < 0 or start >= nbins or end < 0 or end > nbins or start == end:
+        if (
+            start < 0
+            or start >= nbins
+            or end < 0
+            or end > nbins
+            or start == end
+        ):
             raise ValueError(
-                f"Range {r!r} is out of bounds for a profile with {nbins} bins."
+                f"Range {r!r} is out of bounds for a profile with "
+                f"{nbins} bins."
             )
         mask[wrap_indices(start, end, nbins)] = True
 
@@ -475,5 +583,15 @@ def _parse_component_window(
 def _keep_cleaning(
     datamax: float, off_mean: float, off_rms: float, threshold: float = 3.0
 ) -> bool:
-    """Keep cleaning while the on-pulse maximum exceeds the noise limit."""
+    """Return whether CLEAN should continue.
+
+    Cleaning continues while the on-pulse maximum exceeds the noise limit.
+
+    :param datamax: maximum of the on-pulse residual.
+    :param off_mean: off-pulse mean.
+    :param off_rms: off-pulse rms.
+    :param threshold: noise limit in units of ``off_rms`` above
+        ``off_mean``.
+    :return: ``True`` while ``datamax`` exceeds the noise limit.
+    """
     return datamax > off_mean + threshold * off_rms

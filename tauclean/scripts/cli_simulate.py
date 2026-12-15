@@ -1,3 +1,13 @@
+"""Command-line tool and helpers to simulate scattered pulsar profiles.
+
+An intrinsic pulse (a sum of Gaussian components) is scattered by a pulse
+broadening function (PBF), smoothed by the instrumental response and given
+noise. The result is a test profile for ``tauclean``. The command is
+installed as ``simulate``; the helper functions can also be used directly.
+"""
+
+from __future__ import annotations
+
 import argparse
 import logging
 import sys
@@ -8,7 +18,7 @@ from scipy.integrate import simpson as simps
 from scipy.interpolate import PchipInterpolator
 
 from ..circular import bin_grid, circ_convolve
-from ..kernels import KernelRegistry, get_kernel
+from ..kernels import Kernel, KernelRegistry, get_kernel
 from ..response import gaussian, response_widths
 
 logger = logging.getLogger(__name__)
@@ -17,23 +27,39 @@ logger = logging.getLogger(__name__)
 np.random.seed(12345)
 
 
-def create_intrinsic_pulse(position, width, amps, nbins=2048):
-    """Simulate an intrinsic pulse shape (made of Gaussian components)
+def create_intrinsic_pulse(
+    position: list[float] | np.ndarray,
+    width: list[float] | np.ndarray,
+    amps: list[float] | np.ndarray,
+    nbins: int = 2048,
+) -> np.ndarray:
+    """Simulate an intrinsic pulse shape made of Gaussian components.
 
-    :param position: where the centroid (mean) of the Gaussian is to be
-        placed (units: bins) [array-like]
-    :param width: width (standard deviation) of the Gaussian (units: bins) [array-like]
-    :param amps: peak amplitudes of the Gaussian [array-like]
-    :param nbins: desired number of bins in the profile
-    :return: the intrinsic emission profile [array-like]
+    Each component is a Gaussian of unit peak, scaled by its amplitude. If
+    several positions are given but only one width (or one amplitude), that
+    value is used for every component and a warning is logged.
+
+    .. code-block:: python
+
+        from tauclean.scripts.cli_simulate import create_intrinsic_pulse
+
+        pulse = create_intrinsic_pulse(
+            [500, 560], [20.0, 30.0], [1.0, 0.5], nbins=1024
+        )
+
+    :param position: centroid (mean) of each Gaussian component, in bins.
+    :param width: width (standard deviation) of each Gaussian component, in
+        bins.
+    :param amps: peak amplitude of each Gaussian component.
+    :param nbins: desired number of bins in the profile.
+    :return: the intrinsic emission profile, of length ``nbins``.
     """
-
     x = bin_grid(nbins, nbins)
 
     f = np.zeros_like(x)
 
-    # If a list of positions have been given, but only one value for the width, then create an array of widths that
-    # are all the same
+    # If a list of positions have been given, but only one value for the
+    # width, then create an array of widths that are all the same
     if len(position) > 1 and len(width) == 1:
         logger.warning("Will use same width for each component")
         width = np.repeat(width, len(position))
@@ -43,7 +69,8 @@ def create_intrinsic_pulse(position, width, amps, nbins=2048):
         logger.warning("Will use same amplitude for each component")
         amps = np.repeat(amps, len(position))
 
-    # For each (position, width, amplitude) set, create and add a component to the intrinsic pulse profile
+    # For each (position, width, amplitude) set, create and add a component
+    # to the intrinsic pulse profile
     for p, w, a in zip(position, width, amps):
         logger.debug("added gaussian comp.")
         g = gaussian(x, float(p), float(w))
@@ -52,14 +79,32 @@ def create_intrinsic_pulse(position, width, amps, nbins=2048):
     return f
 
 
-def _scatter_with_boxcars(intrinsic, kernel, tau, widths, period, oversample):
-    """Noise-free scattered profile for the boxcar instrumental response.
+def _scatter_with_boxcars(
+    intrinsic: np.ndarray,
+    kernel: Kernel,
+    tau: float,
+    widths: dict[str, float],
+    period: float,
+    oversample: int,
+) -> np.ndarray:
+    """Return the noise-free scattered profile for the boxcar response.
 
     The pulse is interpolated onto a grid ``oversample`` times finer than the
     profile, convolved (circularly) with the PBF and the DM-smearing, backend
     and post-detection boxcars, and averaged over the cells of each profile
     bin. The bin average is the ``r_pb`` boxcar, so ``r_pb_width`` is not
     applied again.
+
+    :param intrinsic: intrinsic emission profile.
+    :param kernel: PBF kernel, called as ``kernel(time_ms, tau)``.
+    :param tau: pulse broadening time scale, in ms.
+    :param widths: instrumental response component widths, in ms, with keys
+        ``r_dm_width``, ``r_av_width`` and ``r_pd_width`` (missing keys are
+        treated as zero).
+    :param period: pulsar period, in ms.
+    :param oversample: number of fine-grid cells per profile bin.
+    :return: the scattered profile, with the same length as ``intrinsic``.
+    :raises ValueError: if ``oversample`` is not a positive odd integer.
     """
     nbins = len(intrinsic)
     if oversample < 1 or oversample % 2 == 0:
@@ -69,9 +114,7 @@ def _scatter_with_boxcars(intrinsic, kernel, tau, widths, period, oversample):
 
     # Fine cell k sits at (k - (oversample - 1) / 2) * dt_fine, so the mean
     # time of the cells in bin i is exactly the bin time i * period / nbins.
-    t_bins = (
-        np.arange(nfine) - (oversample - 1) / 2
-    ) / oversample  # in bins
+    t_bins = (np.arange(nfine) - (oversample - 1) / 2) / oversample  # in bins
     xs = np.append(np.arange(nbins), nbins)
     ys = np.append(intrinsic, intrinsic[0])
     with np.errstate(all="ignore"):  # flat (all-zero) stretches
@@ -95,43 +138,61 @@ def _scatter_with_boxcars(intrinsic, kernel, tau, widths, period, oversample):
 
 
 def create_scattered_profile(
-    intrinsic,
-    tau,
-    rest_width=None,
-    pbftype="thin",
-    period=100.0,
-    snr=500.0,
-    periodic_kernel=True,
-    widths=None,
-    oversample=15,
-):
-    """Take the intrinsic emission profile and apply the effects of a scattering screen to it, then add noise
+    intrinsic: np.ndarray,
+    tau: float,
+    rest_width: float | None = None,
+    pbftype: str = "thin",
+    period: float = 100.0,
+    snr: float = 500.0,
+    periodic_kernel: bool = True,
+    widths: dict[str, float] | None = None,
+    oversample: int = 15,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Scatter an intrinsic profile with a PBF, then add noise.
 
     The profile is treated as cyclic: the scattering tail wraps from the end
-    of the profile back to its start.
+    of the profile back to its start. An unknown ``pbftype`` is logged and
+    replaced by the thin-screen PBF.
 
-    :param intrinsic: intrinsic emission profile [array-like]
-    :param tau: desired pulse broadening time scale (units: ms) [float]
-    :param rest_width: standard deviation of a Gaussian telescope response
-        (units: ms) [float]. Used only if ``widths`` is not given.
-    :param pbftype: the type of PBF to use [string]
-    :param period: pulsar period (units: ms)
-    :param snr: nominal desired signal-to-noise ration
-    :param periodic_kernel: wrap the scattering kernel around the pulse period (default) [bool]
+    .. code-block:: python
+
+        from tauclean.response import response_widths
+        from tauclean.scripts.cli_simulate import (
+            create_intrinsic_pulse,
+            create_scattered_profile,
+        )
+
+        pulse = create_intrinsic_pulse([500], [20.0], [1.0], nbins=1024)
+        widths = response_widths(100.0, 1024, dm=20.0)
+        pbf, scattered, observed = create_scattered_profile(
+            pulse, 5.0, widths=widths, period=100.0, snr=100.0
+        )
+
+    :param intrinsic: intrinsic emission profile.
+    :param tau: desired pulse broadening time scale, in ms.
+    :param rest_width: standard deviation of a Gaussian telescope response,
+        in ms. Used only if ``widths`` is not given.
+    :param pbftype: the type of PBF to use (see
+        :class:`~tauclean.kernels.KernelRegistry`).
+    :param period: pulsar period, in ms.
+    :param snr: nominal desired signal-to-noise ratio.
+    :param periodic_kernel: wrap the scattering kernel around the pulse
+        period (default) rather than using a single-period PBF.
     :param widths: instrumental response component widths in ms, with keys
         ``r_dm_width``, ``r_pb_width``, ``r_av_width`` and ``r_pd_width``
-        (see :func:`tauclean.response.response_widths`). If given, the
+        (see :func:`~tauclean.response.response_widths`). If given, the
         profile is simulated with the same model CLEAN assumes: the
         intrinsic pulse is convolved with the PBF and the DM, backend and
         post-detection boxcars on a finer grid, and then integrated over each
         profile bin (the ``r_pb`` boxcar), rather than smoothed by a Gaussian
-        ``rest_width``. [dict]
+        ``rest_width``.
     :param oversample: number of fine-grid cells per profile bin used for the
-        boxcar model (should be odd so bins are centred on a cell) [int]
-
-    :return: pbf [array-like], scattered profile [array-like], scattered profile with noise added [array-like]
+        boxcar model (should be odd so bins are centred on a cell).
+    :return: the PBF (normalised to unit area), the noise-free scattered
+        profile and the scattered profile with noise added.
+    :raises ValueError: if neither ``widths`` nor ``rest_width`` is given, or
+        if ``oversample`` is not a positive odd integer.
     """
-
     nbins = len(intrinsic)
 
     x = bin_grid(nbins, period)
@@ -171,7 +232,8 @@ def create_scattered_profile(
     # And do the same for the PBF, then re-normalise it to unit area
     h = h / simps(x=x, y=h)
 
-    # Add noise to produce a profile with approximately the signal-to-noise ratio desired
+    # Add noise to produce a profile with approximately the signal-to-noise
+    # ratio desired
     observed = np.copy(scattered) + np.random.normal(
         0, scattered.max() / snr, scattered.size
     )
@@ -180,38 +242,45 @@ def create_scattered_profile(
 
 
 def plot_simulated(
-    intrinsic,
-    kernel,
-    scattered,
-    observed,
-    tau,
-    pbftype,
-    snr,
-    period=100.0,
-    xunit="time",
-    dm=None,
-    freq=None,
-    bw=None,
-    save=False,
-):
-    """Plot the simulated data in the desired units
+    intrinsic: np.ndarray,
+    kernel: np.ndarray,
+    scattered: np.ndarray,
+    observed: np.ndarray,
+    tau: float,
+    pbftype: str,
+    snr: float,
+    period: float = 100.0,
+    xunit: str = "time",
+    dm: float | None = None,
+    freq: float | None = None,
+    bw: float | None = None,
+    save: bool = False,
+) -> None:
+    """Plot the simulated data in the desired units.
 
-    :param intrinsic: intrinsic emission profile [array-like]
-    :param kernel: scattering kernel (PBF) used [array-like]
-    :param scattered: scattered profile (convolution of intrinsic and kernel) [array-like]
-    :param observed: a scattered profile with noise added (i.e. the observed profile) [array-like]
-    :param tau: pulse broadening time scale (units: ms) [float]
-    :param pbftype: pulse broadening function type [string]
-    :param snr: nominal signal-to-noise ratio of observed profile [float]
-    :param period: pulsar period (units: ms) [float]
-    :param xunit: what units to plot along the x-axis [string]
-    :param dm: pulsar dispersion measure (units: pc/cm^3) [float]
-    :param freq: centre observing frequency (units: GHz) [float]
-    :param bw: observing bandwidth (units: GHz) [float]
-    :param save: whether to save the plot to disk or note [boolean]
-    :return: None
+    Shows the intrinsic pulse, the PBF, the scattered profile and the noisy
+    observed profile. The figure is shown, or saved to
+    ``simulated-profile_<pbftype>-tau<tau>.png`` if ``save`` is true.
+
+    :param intrinsic: intrinsic emission profile.
+    :param kernel: scattering kernel (PBF) used.
+    :param scattered: scattered profile (convolution of intrinsic and
+        kernel).
+    :param observed: a scattered profile with noise added (i.e. the observed
+        profile).
+    :param tau: pulse broadening time scale, in ms.
+    :param pbftype: pulse broadening function type.
+    :param snr: nominal signal-to-noise ratio of the observed profile.
+    :param period: pulsar period, in ms.
+    :param xunit: what units to plot along the x-axis: ``"time"`` (ms),
+        ``"phase"`` or ``"bins"``.
+    :param dm: pulsar dispersion measure, in pc/cm^3 (only used in the
+        annotation).
+    :param freq: centre observing frequency, in GHz (only used in the
+        annotation).
+    :param bw: observing bandwidth, in GHz (only used in the annotation).
+    :param save: whether to save the plot to disk rather than show it.
     """
-
     nbins = len(intrinsic)
 
     if xunit == "phase":
@@ -247,7 +316,11 @@ def plot_simulated(
     else:
         bins_per_unit = None
 
-    def add_bin_axis(ax):
+    def add_bin_axis(ax: plt.Axes) -> None:
+        """Add a secondary top axis labelled in profile bins.
+
+        :param ax: the axes to which the bin axis is added.
+        """
         if bins_per_unit is None:
             return
         secax = ax.secondary_xaxis(
@@ -326,18 +399,40 @@ def plot_simulated(
         plt.show()
 
 
-def write_data(intrinsic, kernel, scattered, observed, pbftype, tau):
-    """Small function to just write all of the simulated results to text files
+def write_data(
+    intrinsic: np.ndarray,
+    kernel: np.ndarray,
+    scattered: np.ndarray,
+    observed: np.ndarray,
+    pbftype: str,
+    tau: float,
+) -> None:
+    """Write all of the simulated results to text files.
 
-    :param intrinsic: intrinsic emission profile [array-like]
-    :param kernel: scattering kernel (PBF) used [array-like]
-    :param scattered: scattered profile (convolution of intrinsic and kernel) [array-like]
-    :param observed: a scattered profile with noise added (i.e. the observed profile) [array-like]
-    :param pbftype: pulse broadening function type [string]
-    :param tau: pulse broadening time scale (units: ms) [float]
-    :return: None
+    Four single-column files are written to the current directory:
+    ``sim-intrinsic_<pbftype>-tau<tau>.txt``,
+    ``sim-kernel_<pbftype>-tau<tau>.txt``,
+    ``sim-scattered_<pbftype>-tau<tau>.txt`` and
+    ``sim-profile_<pbftype>-tau<tau>.txt`` (the noisy observed profile).
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean.scripts.cli_simulate import write_data
+
+        profile = np.zeros(8)
+        write_data(profile, profile, profile, profile, "thin", 5.0)
+        # writes sim-profile_thin-tau5.txt (and three sibling files)
+
+    :param intrinsic: intrinsic emission profile.
+    :param kernel: scattering kernel (PBF) used.
+    :param scattered: scattered profile (convolution of intrinsic and
+        kernel).
+    :param observed: a scattered profile with noise added (i.e. the observed
+        profile).
+    :param pbftype: pulse broadening function type.
+    :param tau: pulse broadening time scale, in ms.
     """
-
     np.savetxt(f"sim-intrinsic_{pbftype}-tau{tau:g}.txt", intrinsic)
     np.savetxt(f"sim-kernel_{pbftype}-tau{tau:g}.txt", kernel)
     np.savetxt(f"sim-scattered_{pbftype}-tau{tau:g}.txt", scattered)
@@ -350,7 +445,20 @@ def write_data(intrinsic, kernel, scattered, observed, pbftype, tau):
     )
 
 
-def main():
+def main() -> None:
+    """Run the ``simulate`` command-line tool.
+
+    Simulates an intrinsic pulse of Gaussian components, scatters it with the
+    chosen PBF and the instrumental response derived from the observing
+    set-up, adds noise, then plots the result and optionally writes it to
+    text files. Run ``simulate --help`` for all options.
+
+    .. code-block:: console
+
+        simulate -n 1024 -m 500 -w 20 -a 1 -t 5 -p 100 -s 100 --write
+
+    :raises SystemExit: if an unknown x-axis unit is requested.
+    """
     parser = argparse.ArgumentParser(
         prog="simulate", formatter_class=argparse.ArgumentDefaultsHelpFormatter
     )
@@ -379,7 +487,8 @@ def main():
         default="thin",
         choices=KernelRegistry.choices(),
         help="The type of PBF kernel to use during the deconvolution."
-        "A '_exp' suffix implies a modified PBF that asymptotes to a thin-screen approximation at large times.",
+        "A '_exp' suffix implies a modified PBF that asymptotes to a "
+        "thin-screen approximation at large times.",
     )
     parser.add_argument(
         "--no-periodic-kernel",
@@ -399,7 +508,8 @@ def main():
         metavar="DM",
         type=float,
         default=0.0,
-        help="pulsar dispersion measure (in pc/cm^3) - use zero to simulate coherent de-dispersion",
+        help="pulsar dispersion measure (in pc/cm^3) - use zero to simulate "
+        "coherent de-dispersion",
     )
     parser.add_argument(
         "-f",
@@ -453,7 +563,8 @@ def main():
         "--write",
         action="store_true",
         default=False,
-        help="Write the data (intrinsic, kernel, convolution and noisy) to files",
+        help="Write the data (intrinsic, kernel, convolution and noisy) to "
+        "files",
     )
 
     args = parser.parse_args()
@@ -469,13 +580,15 @@ def main():
 
     if len(args.w) != len(args.m):
         logger.warning(
-            "Provided different number of widths than positions, selecting first width"
+            "Provided different number of widths than positions, selecting "
+            "first width"
         )
         args.w = [args.w[0]]
 
     if len(args.a) != len(args.m):
         logger.warning(
-            "Provided different number of amplitudes than positions, selecting first amplitude"
+            "Provided different number of amplitudes than positions, "
+            "selecting first amplitude"
         )
         args.a = [args.a[0]]
 

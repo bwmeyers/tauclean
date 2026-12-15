@@ -26,6 +26,18 @@ def _smooth(
     x_offset: float = 0,
     peak_idx: int = 0,
 ) -> np.ndarray:
+    """Blend two kernel curves with a tanh step and renormalize the rise.
+
+    :param fn1: first curve, used before ``x_offset``.
+    :param fn2: second curve, used after ``x_offset``.
+    :param scale: scattering time setting the blend width, in the units of
+        ``x_array``.
+    :param x_array: abscissa values (time since onset).
+    :param x_offset: centre of the blend, in the units of ``x_array``.
+    :param peak_idx: index of the peak; values before it are rescaled from
+        ``fn1`` to match the blended value at the peak.
+    :return: blended curve.
+    """
     k = (0.09 / scale) * 30
     blend = 0.5 * (1 + np.tanh(k * (x_array - x_offset)))
     smoothed = fn1 + blend * (fn2 - fn1)
@@ -45,6 +57,13 @@ class Kernel(ABC):
     start. The kernel is then normalized to unit area over one period. The
     period is inferred from a uniform grid as ``len(x) * dx``. Set
     ``periodic=False`` for the plain single-period kernel.
+
+    Instances are callable: ``kernel(x, tau, x0=0)`` returns the normalized
+    kernel sampled on ``x``.
+
+    :param name: kernel name.
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
     """
 
     name: str
@@ -52,9 +71,25 @@ class Kernel(ABC):
 
     @abstractmethod
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
-        """Return unnormalized kernel values."""
+        """Return unnormalized kernel values.
+
+        :param t: time since the kernel onset, ``x - x0``.
+        :param tau: scattering time, in the units of ``t``.
+        :param x0: kernel onset on the ``x`` axis, in the units of ``t``.
+        :return: unnormalized kernel values at ``t``.
+        """
 
     def _linear(self, x: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return the single-period kernel, zero before ``x0``, unit area.
+
+        Non-finite values are set to zero.
+
+        :param x: sample positions, in the units of ``tau``.
+        :param tau: scattering time.
+        :param x0: kernel onset on the ``x`` axis.
+        :return: kernel values normalized to unit area when the integral is
+            positive.
+        """
         t = x - x0
         h = self._evaluate(t, tau, x0)
         h[np.where(np.isnan(h) | np.isinf(h))] = 0
@@ -65,7 +100,19 @@ class Kernel(ABC):
             h = h / integral
         return h
 
-    def _wrapped(self, x: np.ndarray, tau: float, x0: float) -> np.ndarray | None:
+    def _wrapped(
+        self, x: np.ndarray, tau: float, x0: float
+    ) -> np.ndarray | None:
+        """Return the kernel summed over wraps of the pulse period.
+
+        The period is inferred as ``len(x) * dx`` from a uniform grid.
+
+        :param x: uniformly spaced sample positions, in the units of ``tau``.
+        :param tau: scattering time.
+        :param x0: kernel onset on the ``x`` axis.
+        :return: folded kernel with unit area over one period, or None when
+            ``x`` has fewer than two points or is not uniformly increasing.
+        """
         nbins = len(x)
         if nbins < 2:
             return None
@@ -92,6 +139,25 @@ class Kernel(ABC):
         return h.reshape(n_wraps + 1, nbins).sum(axis=0)
 
     def __call__(self, x: np.ndarray, tau: float, x0: float = 0) -> np.ndarray:
+        """Evaluate the normalized kernel on ``x``.
+
+        With ``periodic=True`` and a uniform grid the kernel is folded around
+        the period ``len(x) * dx``; otherwise the plain single-period kernel
+        is returned. Either way the kernel has unit area.
+
+        .. code-block:: python
+
+            import numpy as np
+            from tauclean.kernels import get_kernel
+
+            x = np.arange(256) * 0.5
+            h = get_kernel("thin")(x, tau=10.0)
+
+        :param x: sample positions (for example time in ms).
+        :param tau: scattering time, in the units of ``x``.
+        :param x0: kernel onset on the ``x`` axis, in the units of ``x``.
+        :return: kernel values at ``x``.
+        """
         x = np.asarray(x, dtype=float)
         if self.periodic:
             folded = self._wrapped(x, tau, x0)
@@ -101,19 +167,35 @@ class Kernel(ABC):
 
 
 class ThinKernel(Kernel):
-    def __init__(self, periodic: bool = True):
+    """Thin-screen (exponential) scattering kernel.
+
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
+    """
+
+    def __init__(self, periodic: bool = True) -> None:
+        """Initialize the kernel."""
         super().__init__(name="thin", periodic=periodic)
 
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return unnormalized kernel values (``x0`` is unused)."""
         _ = x0
         return (1 / tau) * np.exp(-t / tau)
 
 
 class ThickKernel(Kernel):
-    def __init__(self, periodic: bool = True):
+    """Thick-screen scattering kernel.
+
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
+    """
+
+    def __init__(self, periodic: bool = True) -> None:
+        """Initialize the kernel."""
         super().__init__(name="thick", periodic=periodic)
 
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return unnormalized kernel values (``x0`` is unused)."""
         _ = x0
         old_settings = np.seterr(divide="ignore", invalid="ignore")
         h = np.sqrt((np.pi * tau) / (4 * t**3)) * np.exp(
@@ -124,10 +206,18 @@ class ThickKernel(Kernel):
 
 
 class UniformKernel(Kernel):
-    def __init__(self, periodic: bool = True):
+    """Uniform scattering medium kernel.
+
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
+    """
+
+    def __init__(self, periodic: bool = True) -> None:
+        """Initialize the kernel."""
         super().__init__(name="uniform", periodic=periodic)
 
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return unnormalized kernel values (``x0`` is unused)."""
         _ = x0
         old_settings = np.seterr(divide="ignore", invalid="ignore")
         h = np.sqrt((np.pi**5 * tau**3) / (8 * t**5)) * np.exp(
@@ -138,10 +228,18 @@ class UniformKernel(Kernel):
 
 
 class ThickExpKernel(Kernel):
-    def __init__(self, periodic: bool = True):
+    """Thick-screen kernel with an exponential tail.
+
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
+    """
+
+    def __init__(self, periodic: bool = True) -> None:
+        """Initialize the kernel."""
         super().__init__(name="thick_exp", periodic=periodic)
 
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return unnormalized kernel values."""
         expdelay = np.log(4 / np.pi)
         old_settings = np.seterr(divide="ignore", invalid="ignore")
         h1 = np.sqrt((np.pi * tau) / (4 * t**3)) * np.exp(
@@ -165,10 +263,18 @@ class ThickExpKernel(Kernel):
 
 
 class UniformExpKernel(Kernel):
-    def __init__(self, periodic: bool = True):
+    """Uniform-medium kernel with an exponential tail.
+
+    :param periodic: wrap the kernel around the pulse period (default), or
+        use the plain single-period kernel if False.
+    """
+
+    def __init__(self, periodic: bool = True) -> None:
+        """Initialize the kernel."""
         super().__init__(name="uniform_exp", periodic=periodic)
 
     def _evaluate(self, t: np.ndarray, tau: float, x0: float) -> np.ndarray:
+        """Return unnormalized kernel values."""
         expdelay = np.log(2)
         old_settings = np.seterr(divide="ignore", invalid="ignore")
         h1 = np.sqrt((np.pi**5 * tau**3) / (8 * t**5)) * np.exp(
@@ -192,7 +298,18 @@ class UniformExpKernel(Kernel):
 
 
 class KernelRegistry:
-    """Kernel lookup registry."""
+    """Kernel lookup registry.
+
+    Maps the names ``thin``, ``thick``, ``uniform``, ``thick_exp`` and
+    ``uniform_exp`` to kernel classes.
+
+    .. code-block:: python
+
+        from tauclean.kernels import KernelRegistry
+
+        names = KernelRegistry.choices()
+        kernel = KernelRegistry.get("thick", periodic=False)
+    """
 
     _registry: ClassVar[dict[str, type[Kernel]]] = {
         "thin": ThinKernel,
@@ -204,10 +321,22 @@ class KernelRegistry:
 
     @classmethod
     def choices(cls) -> list[str]:
+        """Return the registered kernel names.
+
+        :return: list of kernel names.
+        """
         return list(cls._registry.keys())
 
     @classmethod
     def get(cls, name: str, periodic: bool = True) -> Kernel:
+        """Return a new kernel instance for a registered name.
+
+        :param name: registered kernel name.
+        :param periodic: wrap the kernel around the pulse period (default),
+            or use the plain single-period kernel if False.
+        :return: kernel instance.
+        :raises ValueError: when ``name`` is not registered.
+        """
         try:
             return cls._registry[name](periodic=periodic)
         except KeyError as exc:
@@ -218,9 +347,20 @@ class KernelRegistry:
 
 
 def get_kernel(name: str, periodic: bool = True) -> Kernel:
-    """Convenience kernel resolver.
+    """Return the kernel registered under ``name``.
 
+    Convenience wrapper around :meth:`KernelRegistry.get`.
+
+    .. code-block:: python
+
+        from tauclean.kernels import get_kernel
+
+        kernel = get_kernel("thin", periodic=True)
+
+    :param name: registered kernel name.
     :param periodic: wrap the kernel around the pulse period (default), or
         use the plain single-period kernel if False.
+    :return: kernel instance.
+    :raises ValueError: when ``name`` is not registered.
     """
     return KernelRegistry.get(name, periodic=periodic)

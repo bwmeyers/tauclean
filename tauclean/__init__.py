@@ -1,13 +1,9 @@
-"""
-########################################################
-# Licensed under the Academic Free License version 3.0 #
-########################################################
+"""Pulsar CLEAN deconvolution of interstellar pulse broadening.
 
-----------------
-tauclean module.
-----------------
+Licensed under the Academic Free License version 3.0.
 
-This module contains the functionality required by the 'tauclean' and 'simulate' scripts.
+This module contains the functionality required by the 'tauclean' and
+'simulate' scripts.
 """
 
 __author__ = "Bradley W. Meyers"
@@ -40,13 +36,6 @@ from .noise import (
     UserDefinedOnPulseNoiseEstimator,
 )
 from .profile import ProfileData
-from .snr import (
-    SNR_MARGINAL,
-    SNR_RELIABLE,
-    SnrEstimate,
-    classify_snr,
-    estimate_snr,
-)
 from .response import (
     ResponseComponent,
     channel_dm_smear,
@@ -59,12 +48,19 @@ from .response import (
     response_fwhm,
     response_widths,
 )
+from .snr import (
+    SNR_MARGINAL,
+    SNR_RELIABLE,
+    SnrEstimate,
+    classify_snr,
+    estimate_snr,
+)
 
 __all__ = [
     "DEFAULT_FOM_WEIGHTS",
     "LEGACY_FOM_WEIGHTS",
-    "oversubtraction_onset",
-    "positivity_null_expectation",
+    "SNR_MARGINAL",
+    "SNR_RELIABLE",
     "AutoWindowNoiseEstimator",
     "CleanResult",
     "Cleaner",
@@ -78,8 +74,6 @@ __all__ = [
     "NoiseStats",
     "ProfileData",
     "ResponseComponent",
-    "SNR_MARGINAL",
-    "SNR_RELIABLE",
     "SnrEstimate",
     "SplineWhitenessNoiseEstimator",
     "SubtractedComponent",
@@ -87,8 +81,8 @@ __all__ = [
     "TauSearchAnalyzer",
     "UserDefinedOnPulseNoiseEstimator",
     "__version__",
-    "classify_snr",
     "channel_dm_smear",
+    "classify_snr",
     "clean",
     "dm_delay",
     "estimate_snr",
@@ -97,20 +91,26 @@ __all__ = [
     "get_kernel",
     "get_restoring_function",
     "instrumental_response_fwhm",
+    "oversubtraction_onset",
+    "positivity_null_expectation",
     "reconstruct",
     "response_fwhm",
     "response_widths",
 ]
 
 __citation__ = """
-If you make use of this tauclean implementation, please cite the following paper as appropriate:
+If you make use of this tauclean implementation, please cite the following
+paper as appropriate:
 
-% Original method description, implementation (in FORTRAN) and tests on simulated and real data.
+% Original method description, implementation (in FORTRAN) and tests on
+% simulated and real data.
 @ARTICLE{2003ApJ...584..782B,
        author = {{Bhat}, N.~D.~R. and {Cordes}, J.~M. and {Chatterjee}, S.},
-        title = "{A CLEAN-based Method for Deconvolving Interstellar Pulse Broadening from Radio Pulses}",
+        title = "{A CLEAN-based Method for Deconvolving Interstellar Pulse
+                Broadening from Radio Pulses}",
       journal = {The Astrophysical Journal},
-     keywords = {ISM: Structure, Methods: Data Analysis, Stars: Pulsars: General, 
+     keywords = {ISM: Structure, Methods: Data Analysis,
+                Stars: Pulsars: General,
                 Radio Continuum: General, Scattering, Astrophysics},
          year = "2003",
         month = "Feb",
@@ -124,12 +124,16 @@ archivePrefix = {arXiv},
       adsnote = {Provided by the SAO/NASA Astrophysics Data System}
 }
 
-% A recent Pythonic implementation with more robust uncertainty estimation and optimal value selection.
+% A recent Pythonic implementation with more robust uncertainty estimation
+% and optimal value selection.
 @ARTICLE{2024ApJ...962..131Y,
        author = {{Young}, Olivia and {Lam}, Michael T.},
-        title = "{Redeveloping a CLEAN Deconvolution Algorithm for Scatter-broadened Radio Pulsar Signals}",
+        title = "{Redeveloping a CLEAN Deconvolution Algorithm for
+                Scatter-broadened Radio Pulsar Signals}",
       journal = {The Astrophysical Journal},
-     keywords = {Radio pulsars, Interstellar medium, Deconvolution, Interstellar scattering, 1353, 847, 1910, 854, Astrophysics - High Energy Astrophysical Phenomena},
+     keywords = {Radio pulsars, Interstellar medium, Deconvolution,
+                Interstellar scattering, 1353, 847, 1910, 854,
+                Astrophysics - High Energy Astrophysical Phenomena},
          year = 2024,
         month = feb,
        volume = {962},

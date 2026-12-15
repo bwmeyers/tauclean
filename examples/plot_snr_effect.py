@@ -26,7 +26,8 @@ import numpy as np
 
 from tauclean.circular import bin_grid
 from tauclean.clean_api import clean
-from tauclean.fom import TauSearchAnalyzer, min_search_tau
+from tauclean.cleaner import CleanResult
+from tauclean.fom import TauEstimate, TauSearchAnalyzer, min_search_tau
 from tauclean.response import (
     get_instrumental_response,
     get_restoring_function,
@@ -43,7 +44,7 @@ PERIOD_MS = 128.0
 DT_MS = PERIOD_MS / NBINS  # 0.25 ms
 
 TAU_OVER_DT = (4, 8, 16, 32, 64)
-TAU_MS = tuple(n * DT_MS for n in TAU_OVER_DT)  # 1, 2, 8, 16 ms
+TAU_MS = tuple(n * DT_MS for n in TAU_OVER_DT)  # 1, 2, 4, 8, 16 ms
 SNRS = (10, 20, 50, 100)
 
 PBF = "thin"
@@ -77,12 +78,22 @@ DM = 20.0  # pc cm^-3 (not used if COHERENT)
 FREQ_GHZ = 154.24e-3
 BW_GHZ = 30.72e-3
 NCHAN = 3072
-NATIVE_DT_US = 100.0  # backend time resolution before folding (0 = not modelled)
+NATIVE_DT_US = (
+    100.0  # backend time resolution before folding (0 = not modelled)
+)
 POST_DET_MS = 0.0  # additional post-detection averaging (0 = none)
 
 
 def response_widths() -> dict[str, float]:
-    """Return the instrumental response component widths in ms."""
+    """Return the instrumental response component widths in ms.
+
+    Derived from the module-level observing set-up (``DM``, ``FREQ_GHZ``,
+    ``BW_GHZ``, ``NCHAN``, ``NATIVE_DT_US``, ``POST_DET_MS`` and
+    ``COHERENT``) with :func:`~tauclean.response.response_widths`.
+
+    :return: widths keyed ``r_dm_width``, ``r_pb_width``, ``r_av_width`` and
+        ``r_pd_width``, in ms.
+    """
     return tauclean_response_widths(
         PERIOD_MS,
         NBINS,
@@ -96,8 +107,13 @@ def response_widths() -> dict[str, float]:
     )
 
 
-def simulate(tau_ms: float, snr: float):
-    """Return the intrinsic pulse and the noisy scattered profile."""
+def simulate(tau_ms: float, snr: float) -> tuple[np.ndarray, np.ndarray]:
+    """Simulate the intrinsic pulse and a noisy scattered profile.
+
+    :param tau_ms: scattering time of the thin screen, in ms.
+    :param snr: nominal signal-to-noise ratio of the observed profile.
+    :return: the intrinsic pulse and the noisy scattered profile.
+    """
     np.random.seed(SEED)
     intrinsic = create_intrinsic_pulse(
         [PULSE_CENTRE], [PULSE_WIDTH], [1.0], nbins=NBINS
@@ -115,7 +131,13 @@ def simulate(tau_ms: float, snr: float):
     return intrinsic, observed
 
 
-def _clean_trial(profile: np.ndarray, tau: float):
+def _clean_trial(profile: np.ndarray, tau: float) -> CleanResult:
+    """Run CLEAN on a profile for one trial tau.
+
+    :param profile: observed profile.
+    :param tau: trial scattering time, in ms.
+    :return: the CLEAN result for this trial.
+    """
     inst_resp, _ = get_instrumental_response(
         profile,
         PERIOD_MS,
@@ -139,9 +161,18 @@ def _clean_trial(profile: np.ndarray, tau: float):
     )
 
 
-def run_grid(processes: int | None = None):
+def run_grid(
+    processes: int | None = None,
+) -> tuple[
+    np.ndarray,
+    dict[tuple[int, int], np.ndarray],
+    dict[tuple[int, int], list[CleanResult]],
+    dict[tuple[int, int], TauEstimate],
+]:
     """Run the tau search for every (tau, S/N) pair.
 
+    :param processes: number of worker processes, or ``None`` to use all
+        available CPUs.
     :return: ``intrinsic``, ``observed`` (keyed by (i, j)), ``grouped``
         (CLEAN results per case, sorted by tau) and ``estimates`` (the
         default-weighted best-tau estimate per case).
@@ -175,13 +206,29 @@ def run_grid(processes: int | None = None):
     return intrinsic, observed, grouped, estimates
 
 
-def _best_result(grouped, estimates, i, j):
-    """Return the grid trial closest to the chosen best tau for one case."""
+def _best_result(
+    grouped: dict[tuple[int, int], list[CleanResult]],
+    estimates: dict[tuple[int, int], TauEstimate],
+    i: int,
+    j: int,
+) -> CleanResult:
+    """Return the grid trial closest to the chosen best tau for one case.
+
+    :param grouped: CLEAN results per case, as returned by :func:`run_grid`.
+    :param estimates: best-tau estimate per case.
+    :param i: index into ``TAU_MS`` (row).
+    :param j: index into ``SNRS`` (column).
+    :return: the trial result whose tau is closest to the best tau.
+    """
     est = estimates[i, j]
     return min(grouped[i, j], key=lambda r: abs(r.tau - est.best_tau))
 
 
-def _new_grid():
+def _new_grid() -> tuple[plt.Figure, np.ndarray]:
+    """Create the figure and axes grid (tau by S/N) used by the plots.
+
+    :return: the figure and its array of axes.
+    """
     return plt.subplots(
         len(TAU_MS),
         len(SNRS),
@@ -190,8 +237,13 @@ def _new_grid():
     )
 
 
-def _shade_regions(ax, x, result) -> None:
-    """Shade the on-pulse and off-pulse bins CLEAN used for this result."""
+def _shade_regions(ax: plt.Axes, x: np.ndarray, result: CleanResult) -> None:
+    """Shade the on-pulse and off-pulse bins CLEAN used for this result.
+
+    :param ax: axes to shade.
+    :param x: time of each profile bin, in ms.
+    :param result: CLEAN result giving the on- and off-pulse bins.
+    """
     for bins, colour, alpha, label in (
         (result.on_bins, "C1", 0.15, "on-pulse"),
         (result.off_bins, "C0", 0.10, "off-pulse"),
@@ -212,8 +264,14 @@ def _shade_regions(ax, x, result) -> None:
     ax.set_xlim(0, PERIOD_MS)
 
 
-def _label_panel(ax, i: int, j: int, est) -> None:
-    """Add the tau estimate, row/column labels and axis labels."""
+def _label_panel(ax: plt.Axes, i: int, j: int, est: TauEstimate) -> None:
+    """Add the tau estimate, row/column labels and axis labels.
+
+    :param ax: axes of the panel.
+    :param i: index into ``TAU_MS`` (row).
+    :param j: index into ``SNRS`` (column).
+    :param est: best-tau estimate for this case.
+    """
     if np.isfinite(est.uncertainty):
         tau_txt = (
             rf"$\hat\tau$ = {est.best_tau:.2f} "
@@ -235,14 +293,24 @@ def _label_panel(ax, i: int, j: int, est) -> None:
         ax.set_title(f"S/N = {SNRS[j]}")
     if j == 0:
         ax.set_ylabel(
-            rf"$\tau$ = {TAU_MS[i]:g} ms" + f"\n($\\tau/dt$ = {TAU_OVER_DT[i]})"
+            rf"$\tau$ = {TAU_MS[i]:g} ms"
+            + f"\n($\\tau/dt$ = {TAU_OVER_DT[i]})"
         )
     if i == len(TAU_MS) - 1:
         ax.set_xlabel("Time (ms)")
     ax.set_yticks([])
 
 
-def _finish(fig, axes, title: str, out_path: str) -> None:
+def _finish(
+    fig: plt.Figure, axes: np.ndarray, title: str, out_path: str
+) -> None:
+    """Add the legend and title, then save and close the figure.
+
+    :param fig: the figure.
+    :param axes: its array of axes (the first panel supplies the legend).
+    :param title: figure title (the set-up is appended).
+    :param out_path: path of the PNG to write.
+    """
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False)
     fig.suptitle(
@@ -254,7 +322,24 @@ def _finish(fig, axes, title: str, out_path: str) -> None:
     plt.close(fig)
 
 
-def plot(intrinsic, observed, grouped, estimates, out_path: str) -> None:
+def plot(
+    intrinsic: np.ndarray,
+    observed: dict[tuple[int, int], np.ndarray],
+    grouped: dict[tuple[int, int], list[CleanResult]],
+    estimates: dict[tuple[int, int], TauEstimate],
+    out_path: str,
+) -> None:
+    """Plot the reconstruction at the best tau for every case.
+
+    Each panel shows the observed profile, the intrinsic pulse and the
+    reconstruction, with the on-pulse and off-pulse regions shaded.
+
+    :param intrinsic: intrinsic pulse.
+    :param observed: observed profile per case.
+    :param grouped: CLEAN results per case, sorted by tau.
+    :param estimates: best-tau estimate per case.
+    :param out_path: path of the PNG to write.
+    """
     x = bin_grid(NBINS, PERIOD_MS)
     fig, axes = _new_grid()
 
@@ -287,12 +372,20 @@ def plot(intrinsic, observed, grouped, estimates, out_path: str) -> None:
     _finish(fig, axes, "Thin-screen reconstruction vs S/N", out_path)
 
 
-def plot_residuals(grouped, estimates, out_path: str) -> None:
-    """Same layout as :func:`plot`, showing the post-CLEAN residuals.
+def plot_residuals(
+    grouped: dict[tuple[int, int], list[CleanResult]],
+    estimates: dict[tuple[int, int], TauEstimate],
+    out_path: str,
+) -> None:
+    """Plot the post-CLEAN residuals, in the same layout as :func:`plot`.
 
     Each panel shows the residual profile at the chosen best tau, the CLEAN
     threshold band (``off_mean`` +/- ``threshold`` x ``off_rms``) and the
     on-pulse and off-pulse regions. The y-range is +/- twice the threshold.
+
+    :param grouped: CLEAN results per case, sorted by tau.
+    :param estimates: best-tau estimate per case.
+    :param out_path: path of the PNG to write.
     """
     x = bin_grid(NBINS, PERIOD_MS)
     fig, axes = _new_grid()
@@ -323,7 +416,11 @@ def plot_residuals(grouped, estimates, out_path: str) -> None:
     _finish(fig, axes, "Post-CLEAN residuals vs S/N", out_path)
 
 
-def print_summary(estimates) -> None:
+def print_summary(estimates: dict[tuple[int, int], TauEstimate]) -> None:
+    """Print a table of the best-tau estimates for every case.
+
+    :param estimates: best-tau estimate per case.
+    """
     print(
         f"{'tau (ms)':>9} {'tau/dt':>7} {'S/N':>5} "
         f"{'best tau':>9} {'uncert.':>8} {'reliability':>12}"
@@ -339,6 +436,11 @@ def print_summary(estimates) -> None:
 
 
 def main() -> None:
+    """Run the example and write the reconstruction and residual plots.
+
+    Command-line options set the output PNG path, the number of worker
+    processes and the residuals PNG path.
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
         "-o", "--output", default="snr_effect.png", help="output PNG path"

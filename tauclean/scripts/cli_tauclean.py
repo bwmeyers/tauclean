@@ -1,3 +1,13 @@
+"""Command-line interface for deconvolving pulsar profiles with CLEAN.
+
+The command is installed as ``tauclean``. It loads a folded profile, builds
+the instrumental response from the observing set-up, runs CLEAN for one trial
+scattering time (or a search over many, in parallel), estimates the best
+scattering time from figures of merit, then plots and writes the results.
+"""
+
+from __future__ import annotations
+
 import argparse
 import logging
 import multiprocessing as mp
@@ -7,6 +17,7 @@ import numpy as np
 
 from .. import plotting
 from ..clean_api import clean
+from ..cleaner import CleanResult
 from ..fom import (
     DEFAULT_FOM_WEIGHTS,
     MIN_SEARCH_TAU_BINS,
@@ -38,8 +49,16 @@ tau_search_analyzer = TauSearchAnalyzer(logger=logger)
 _VALID_FOM_NAMES = ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")
 
 
-def _parse_fom_weights(spec: str) -> dict:
-    """Parse a comma-separated NAME=WEIGHT string into a FOM weight dict."""
+def _parse_fom_weights(spec: str) -> dict[str, float]:
+    """Parse a comma-separated ``NAME=WEIGHT`` string into a weight dict.
+
+    :param spec: comma-separated ``NAME=WEIGHT`` pairs, e.g.
+        ``"f_r=1.0,gamma=0.2"``. Empty items are ignored.
+    :return: mapping of figure-of-merit name to weight.
+    :raises argparse.ArgumentTypeError: when a pair has no ``=``, the name is
+        not a known figure of merit, or the weight is not a float in
+        [0, 1].
+    """
     weights = {}
     for pair in spec.split(","):
         pair = pair.strip()
@@ -47,7 +66,8 @@ def _parse_fom_weights(spec: str) -> dict:
             continue
         if "=" not in pair:
             raise argparse.ArgumentTypeError(
-                f"Invalid FOM weight specification {pair!r}; expected NAME=WEIGHT"
+                f"Invalid FOM weight specification {pair!r}; "
+                "expected NAME=WEIGHT"
             )
         name, _, value = pair.partition("=")
         name = name.strip()
@@ -64,13 +84,27 @@ def _parse_fom_weights(spec: str) -> dict:
             )
         if not (0 <= weight <= 1):
             raise argparse.ArgumentTypeError(
-                f"Weight for FOM {name!r} must be in the range [0, 1], got {weight}"
+                f"Weight for FOM {name!r} must be in the range [0, 1], "
+                f"got {weight}"
             )
         weights[name] = weight
     return weights
 
 
-def main():
+def main() -> None:
+    """Run the ``tauclean`` command-line tool.
+
+    Parses the command-line arguments and passes them to
+    :func:`execute_tauclean`. The profile file must hold a single column with
+    one value per line, and exactly one of ``--tau`` (a single trial) or
+    ``--search`` (a range of trials) is required. Run ``tauclean --help`` for
+    all options.
+
+    .. code-block:: console
+
+        tauclean profile.txt -p 100 -t 5.0
+        tauclean profile.txt -p 100 -s 1 20 0.5 --ncpus 4
+    """
     parser = argparse.ArgumentParser(
         prog="tauclean",
         description="A tool for deconvolving pulsar pulse profiles.",
@@ -214,13 +248,13 @@ def main():
         metavar="'START END[,START END...]', 'auto' or 'spline'",
         type=str,
         default="auto",
-        help="""Boundaries of the on-pulse region. Format as 'START END', or 
-        if set to 'auto', will automatically compute on- and off-pulse 
-        regions from the quietest sliding window, or 'spline' to define
-        them from a whiteness-optimised spline fit to the profile. The profile is cyclic, so START may be larger than END
-        to wrap through the end of the profile (e.g. '900 100'). Multiple
-        ranges can be given as a comma-separated list (e.g. 
-        '100 200,400 450').""",
+        help="Boundaries of the on-pulse region. Format as 'START END', or "
+        "if set to 'auto', will automatically compute on- and off-pulse "
+        "regions from the quietest sliding window, or 'spline' to define "
+        "them from a whiteness-optimised spline fit to the profile. The "
+        "profile is cyclic, so START may be larger than END to wrap through "
+        "the end of the profile (e.g. '900 100'). Multiple ranges can be "
+        "given as a comma-separated list (e.g. '100 200,400 450').",
     )
 
     clean_group.add_argument(
@@ -338,7 +372,21 @@ def main():
     execute_tauclean(args)
 
 
-def execute_tauclean(args):
+def execute_tauclean(args: argparse.Namespace) -> None:
+    """Run the deconvolution, analysis, plotting and output for ``tauclean``.
+
+    Loads the profile, validates the trial scattering times, derives the
+    instrumental response and restoring function, runs CLEAN for each trial
+    tau in a process pool, estimates the best tau from the figures of merit
+    (for a search), then makes the diagnostic plots and writes the output
+    files unless disabled.
+
+    :param args: parsed command-line arguments, as produced by the parser in
+        :func:`main`.
+    :raises SystemExit: when the search range is invalid, the maximum tau is
+        not above the smallest resolvable tau, or the instrumental response
+        settings are invalid.
+    """
     # Load the data (assumes single column, 1 bin per line)
     data = np.loadtxt(args.profile)
     nbins = len(data)
@@ -472,7 +520,11 @@ def execute_tauclean(args):
 
     # Define a small callback function that simply appends output from
     # Pool workers to "master" list
-    def log_results(worker_results):
+    def log_results(worker_results: CleanResult) -> None:
+        """Log and store the result of one finished trial.
+
+        :param worker_results: the CLEAN result for one trial tau.
+        """
         logger.debug("Finished work for tau=%s", worker_results.tau)
         result_list.append(worker_results)
 

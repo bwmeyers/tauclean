@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 from scipy import stats
@@ -13,10 +14,30 @@ from scipy.interpolate import BSpline, splrep
 
 from .circular import wrap_indices
 
+# Cached result of ``SplineWhitenessNoiseEstimator._estimate``: off-pulse
+# bins, on-pulse bins, spline fit, noise rms, baseline and fallback reason.
+_EstimateResult = tuple[
+    np.ndarray,
+    np.ndarray,
+    "SplineFit | None",
+    "float | None",
+    float,
+    "str | None",
+]
+
 
 @dataclass
 class NoiseStats:
-    """Noise summary values for a profile and selected regions."""
+    """Noise summary values for a profile and selected regions.
+
+    :param baseline: baseline (mean off-pulse level) of the profile.
+    :param off_rms: rms of the off-pulse region.
+    :param on_rms: rms of the on-pulse region.
+    :param off_mean: mean of the off-pulse region.
+    :param on_mean: mean of the on-pulse region.
+    :param total_mean: mean over the whole profile.
+    :param total_rms: rms over the whole profile.
+    """
 
     baseline: float
     off_rms: float
@@ -28,24 +49,56 @@ class NoiseStats:
 
 
 class NoiseEstimator(ABC):
-    """Strategy for identifying profile on/off-pulse regions."""
+    """Strategy for identifying profile on/off-pulse regions.
+
+    Subclasses implement :meth:`estimate_regions`.
+    """
 
     @abstractmethod
     def estimate_regions(
         self, samples: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return off-pulse and on-pulse bin indices."""
+        """Return off-pulse and on-pulse bin indices.
+
+        :param samples: profile samples, one value per phase bin.
+        :return: tuple ``(off_bins, on_bins)`` of integer bin index arrays.
+        """
 
 
 class AutoWindowNoiseEstimator(NoiseEstimator):
-    """Estimate off-pulse region by minimizing the integrated window area."""
+    """Estimate off-pulse region by minimizing the integrated window area.
 
-    def __init__(self, windowsize: int | None = None):
+    A cyclic sliding window is integrated across the profile; the window
+    with the smallest integral is taken as the off-pulse region and all
+    other bins as on-pulse.
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean.noise import AutoWindowNoiseEstimator
+
+        profile = np.random.default_rng(0).normal(size=256)
+        profile[100:120] += 5.0
+        off_bins, on_bins = AutoWindowNoiseEstimator().estimate_regions(
+            profile
+        )
+
+    :param windowsize: off-pulse window length in bins. Defaults to one
+        eighth of the number of profile bins.
+    """
+
+    def __init__(self, windowsize: int | None = None) -> None:
+        """Initialize the estimator."""
         self.windowsize = windowsize
 
     def estimate_regions(
         self, samples: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Return off-pulse and on-pulse bin indices.
+
+        :param samples: profile samples, one value per phase bin.
+        :return: tuple ``(off_bins, on_bins)`` of integer bin index arrays.
+        """
         nbins = len(samples)
         bins = np.arange(nbins)
         windowsize = (
@@ -80,6 +133,22 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
     Either pass a single range as ``UserDefinedOnPulseNoiseEstimator(start,
     end)`` or several as ``UserDefinedOnPulseNoiseEstimator(ranges=[(s1, e1),
     (s2, e2)])``.
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean.noise import UserDefinedOnPulseNoiseEstimator
+
+        est = UserDefinedOnPulseNoiseEstimator(900, 100)
+        off_bins, on_bins = est.estimate_regions(np.zeros(1024))
+
+    :param on_start: first on-pulse bin (inclusive) of a single range.
+    :param on_end: last on-pulse bin (exclusive) of a single range.
+    :param ranges: sequence of ``(start, end)`` on-pulse bin ranges; mutually
+        exclusive with ``on_start``/``on_end``.
+    :raises ValueError: when both ``ranges`` and ``on_start``/``on_end`` are
+        given, when neither a complete single range nor ``ranges`` is given,
+        or when ``ranges`` is empty.
     """
 
     def __init__(
@@ -87,7 +156,8 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
         on_start: int | None = None,
         on_end: int | None = None,
         ranges: Sequence[tuple[int, int]] | None = None,
-    ):
+    ) -> None:
+        """Initialize the estimator."""
         if ranges is not None:
             if on_start is not None or on_end is not None:
                 raise ValueError(
@@ -104,10 +174,12 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
 
     @property
     def on_start(self) -> int:
+        """Return the start bin of the first on-pulse range."""
         return self.ranges[0][0]
 
     @property
     def on_end(self) -> int:
+        """Return the end bin (exclusive) of the first on-pulse range."""
         return self.ranges[0][1]
 
     @classmethod
@@ -118,6 +190,17 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
 
         ``'START-END'`` is accepted as an alternative to ``'START END'``
         within each range.
+
+        .. code-block:: python
+
+            from tauclean.noise import UserDefinedOnPulseNoiseEstimator
+
+            est = UserDefinedOnPulseNoiseEstimator.from_string("10-20,50 60")
+
+        :param onpulse_estimator: on-pulse range specification in bins.
+        :return: estimator for the parsed ranges.
+        :raises ValueError: when a range is malformed, has non-integer
+            bounds, or no range is found.
         """
         ranges = []
         for text in onpulse_estimator.split(","):
@@ -146,6 +229,12 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
     def estimate_regions(
         self, samples: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Return off-pulse and on-pulse bin indices.
+
+        :param samples: profile samples, one value per phase bin (only its
+            length is used).
+        :return: tuple ``(off_bins, on_bins)`` of integer bin index arrays.
+        """
         nbins = len(samples)
         bins = np.arange(nbins)
         on_bins = np.concatenate(
@@ -171,20 +260,37 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
 
 @dataclass
 class SplineFit:
-    """Result of the whiteness-optimised spline fit to a profile."""
+    """Result of the whiteness-optimised spline fit to a profile.
 
-    model: np.ndarray  # spline evaluated at the bin positions
-    residuals: np.ndarray  # profile - model
-    sigma: float  # smoothing parameter (noise rms) of the best fit
-    noise: float  # rms of the residuals
-    score: float  # whiteness score of the best fit (higher is whiter)
-    trial_sigmas: np.ndarray  # smoothing parameters searched
-    trial_scores: np.ndarray  # whiteness score for each trial
-    bspline: BSpline  # periodic spline over [0, nbins]
+    :param model: spline evaluated at the bin positions.
+    :param residuals: profile minus ``model``.
+    :param sigma: smoothing parameter (noise rms) of the best fit.
+    :param noise: rms of the residuals.
+    :param score: whiteness score of the best fit (higher is whiter).
+    :param trial_sigmas: smoothing parameters searched.
+    :param trial_scores: whiteness score for each trial.
+    :param bspline: periodic spline over ``[0, nbins]``.
+    """
+
+    model: np.ndarray
+    residuals: np.ndarray
+    sigma: float
+    noise: float
+    score: float
+    trial_sigmas: np.ndarray
+    trial_scores: np.ndarray
+    bspline: BSpline
 
 
 def runs_test_pvalue(x: np.ndarray) -> float:
-    """Two-sided Wald-Wolfowitz runs-test p-value for signs about the mean."""
+    """Return the two-sided Wald-Wolfowitz runs-test p-value.
+
+    The test is applied to the signs of ``x`` about its mean. A constant
+    sign sequence yields 1.
+
+    :param x: samples to test.
+    :return: two-sided p-value.
+    """
     above = np.asarray(x) > np.mean(x)
     n1 = int(above.sum())
     n0 = above.size - n1
@@ -201,7 +307,13 @@ def runs_test_pvalue(x: np.ndarray) -> float:
 
 
 def ljung_box_pvalue(x: np.ndarray, lags: int) -> float:
-    """Ljung-Box p-value for autocorrelation of ``x`` up to ``lags``."""
+    """Return the Ljung-Box p-value for autocorrelation of ``x``.
+
+    :param x: samples to test.
+    :param lags: number of autocorrelation lags, clipped to
+        ``[1, len(x) - 2]``.
+    :return: p-value of the Ljung-Box statistic.
+    """
     x = np.asarray(x, dtype=float)
     n = x.size
     lags = max(1, min(int(lags), n - 2))
@@ -215,10 +327,14 @@ def ljung_box_pvalue(x: np.ndarray, lags: int) -> float:
 
 
 def whiteness_score(x: np.ndarray, lags: int = 20) -> float:
-    """log10 of the product of the runs-test and Ljung-Box p-values.
+    """Return log10 of the product of the runs-test and Ljung-Box p-values.
 
     The two tests are not independent, so this is a ranking score (larger is
     whiter), not a p-value.
+
+    :param x: samples (for example fit residuals) to score.
+    :param lags: number of lags for the Ljung-Box test.
+    :return: whiteness score.
     """
     floor = 1e-300
     return float(
@@ -230,6 +346,14 @@ def whiteness_score(x: np.ndarray, lags: int = 20) -> float:
 def _periodic_spline(
     profile: np.ndarray, sigma: float, degree: int
 ) -> BSpline:
+    """Return a periodic smoothing spline through a profile.
+
+    :param profile: profile samples, one per phase bin.
+    :param sigma: noise rms setting the smoothing target
+        ``len(profile) * sigma**2``.
+    :param degree: spline degree.
+    :return: periodic spline over ``[0, len(profile)]``.
+    """
     nbins = profile.size
     x = np.arange(nbins + 1, dtype=float)
     y = np.append(profile, profile[0])  # close the period exactly
@@ -249,6 +373,16 @@ def fit_whitest_spline(
 
     The smoothing target is ``nbins * sigma**2`` with ``sigma`` searched on a
     log grid over ``[sigma0 / logspan, sigma0 * logspan]``.
+
+    :param profile: profile samples, one per phase bin.
+    :param sigma0: central noise rms of the search grid.
+    :param ntrials: number of smoothing levels tried.
+    :param logspan: factor by which the grid extends either side of
+        ``sigma0``.
+    :param degree: spline degree.
+    :param lags: number of lags for the Ljung-Box test.
+    :return: the best fit and the trial scores.
+    :raises ValueError: when no spline fit succeeds.
     """
     profile = np.asarray(profile, dtype=float)
     bins = np.arange(profile.size, dtype=float)
@@ -281,7 +415,11 @@ def fit_whitest_spline(
 
 
 def _circular_runs(mask: np.ndarray) -> list[np.ndarray]:
-    """Index arrays of the contiguous True runs of a circular boolean mask."""
+    """Return the contiguous True runs of a circular boolean mask.
+
+    :param mask: boolean mask treated as cyclic.
+    :return: list of index arrays, one per run.
+    """
     n = mask.size
     if not mask.any() or mask.all():
         return [np.flatnonzero(mask)] if mask.any() else []
@@ -313,10 +451,39 @@ class SplineWhitenessNoiseEstimator(NoiseEstimator):
     Diagnostics of the last call are kept on the instance: ``fit``
     (:class:`SplineFit`), ``noise`` (residual rms), ``baseline`` and
     ``fallback`` (``None`` or a short reason).
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean.noise import SplineWhitenessNoiseEstimator
+
+        x = np.arange(256)
+        profile = 10 * np.exp(-0.5 * ((x - 100) / 5) ** 2)
+        profile += np.random.default_rng(0).normal(size=256)
+        est = SplineWhitenessNoiseEstimator()
+        off_bins, on_bins = est.estimate_regions(profile)
+
+    :param windowsize: window length in bins for the initial sliding-window
+        estimate. Defaults to one eighth of the number of bins.
+    :param sigma_cutoff: spline maxima must exceed the baseline by this many
+        residual rms to count as components.
+    :param fill_sigma: gaps between on-pulse regions staying above this many
+        residual rms are filled.
+    :param ntrials: number of smoothing levels tried.
+    :param logspan: factor by which the smoothing search extends either side
+        of the initial noise level.
+    :param degree: spline degree.
+    :param lags: number of lags for the Ljung-Box test.
+    :param min_off_fraction: minimum off-pulse fraction of the profile
+        before falling back to the sliding-window regions.
+    :param oversample: oversampling factor of the grid used to locate spline
+        extrema.
+    :raises ValueError: when ``ntrials`` is below 2 or ``logspan`` is not
+        greater than 1.
     """
 
-    _cache: OrderedDict = OrderedDict()
-    _cache_size = 8
+    _cache: ClassVar[OrderedDict[tuple, _EstimateResult]] = OrderedDict()
+    _cache_size: ClassVar[int] = 8
 
     def __init__(
         self,
@@ -329,7 +496,8 @@ class SplineWhitenessNoiseEstimator(NoiseEstimator):
         lags: int = 20,
         min_off_fraction: float = 1.0 / 32.0,
         oversample: int = 8,
-    ):
+    ) -> None:
+        """Initialize the estimator."""
         if ntrials < 2:
             raise ValueError("ntrials must be at least 2")
         if logspan <= 1.0:
@@ -349,6 +517,11 @@ class SplineWhitenessNoiseEstimator(NoiseEstimator):
         self.fallback: str | None = None
 
     def _key(self, samples: np.ndarray) -> tuple:
+        """Return the cache key for a profile and the current settings.
+
+        :param samples: profile samples.
+        :return: hashable key.
+        """
         return (
             samples.tobytes(),
             self.windowsize,
@@ -365,6 +538,14 @@ class SplineWhitenessNoiseEstimator(NoiseEstimator):
     def estimate_regions(
         self, samples: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
+        """Return off-pulse and on-pulse bin indices.
+
+        Results are cached across instances; diagnostics are stored on the
+        instance (``fit``, ``noise``, ``baseline``, ``fallback``).
+
+        :param samples: profile samples, one value per phase bin.
+        :return: tuple ``(off_bins, on_bins)`` of integer bin index arrays.
+        """
         samples = np.ascontiguousarray(samples, dtype=float)
         key = self._key(samples)
         cache = SplineWhitenessNoiseEstimator._cache
@@ -376,17 +557,44 @@ class SplineWhitenessNoiseEstimator(NoiseEstimator):
             cache[key] = result
             while len(cache) > self._cache_size:
                 cache.popitem(last=False)
-        off_bins, on_bins, self.fit, self.noise, self.baseline, self.fallback = (
-            result
-        )
+        (
+            off_bins,
+            on_bins,
+            self.fit,
+            self.noise,
+            self.baseline,
+            self.fallback,
+        ) = result
         return off_bins.copy(), on_bins.copy()
 
-    def _fallback(self, samples, off0, on0, reason, fit=None):
+    def _fallback(
+        self,
+        samples: np.ndarray,
+        off0: np.ndarray,
+        on0: np.ndarray,
+        reason: str,
+        fit: SplineFit | None = None,
+    ) -> _EstimateResult:
+        """Return the sliding-window regions with the reason for falling back.
+
+        :param samples: profile samples.
+        :param off0: sliding-window off-pulse bins.
+        :param on0: sliding-window on-pulse bins.
+        :param reason: short description of why the fallback was used.
+        :param fit: spline fit, if one was obtained.
+        :return: estimate result tuple.
+        """
         noise = float(fit.noise) if fit is not None else None
         baseline = float(np.mean(samples[off0]))
         return off0, on0, fit, noise, baseline, reason
 
-    def _estimate(self, samples: np.ndarray):
+    def _estimate(self, samples: np.ndarray) -> _EstimateResult:
+        """Compute off/on-pulse regions and diagnostics without caching.
+
+        :param samples: profile samples.
+        :return: estimate result tuple of off-pulse bins, on-pulse bins, spline
+            fit, noise rms, baseline and fallback reason.
+        """
         nbins = samples.size
         off0, on0 = AutoWindowNoiseEstimator(self.windowsize).estimate_regions(
             samples

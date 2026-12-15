@@ -1,7 +1,17 @@
+"""Plotting and text-output helpers for CLEAN results.
+
+Each ``plot_*`` function saves figures to the current working directory and
+returns whether the last figure was closed successfully, which is used by
+the tests.
+"""
+
+from __future__ import annotations
+
 import logging
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 
 from .circular import bin_grid
 from .cleaner import CleanResult
@@ -14,6 +24,7 @@ from .fom import (
 )
 from .kernels import get_kernel
 from .response import ResponseComponent
+from .snr import SnrEstimate
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -36,16 +47,47 @@ _SNR_COLORS = {
 }
 
 
-def _snr_text_and_color(snr):
-    """Annotation text and colour for an SnrEstimate (None if absent)."""
+def _snr_text_and_color(
+    snr: SnrEstimate | None,
+) -> tuple[str, str] | tuple[None, None]:
+    """Build the annotation text and colour for an S/N estimate.
+
+    :param snr: the S/N estimate, or None if absent.
+    :return: a ``(text, colour)`` pair, or ``(None, None)`` when ``snr`` is
+        None.
+    """
     if snr is None:
         return None, None
     return snr.summary(), _SNR_COLORS[snr.level]
 
 
 def plot_figures_of_merit(
-    results: list[CleanResult], true_tau=None, best_tau=None, best_tau_err=None
-):
+    results: list[CleanResult],
+    true_tau: float | None = None,
+    best_tau: float | None = None,
+    best_tau_err: float | None = None,
+) -> bool:
+    """Plot the figures of merit against tau and write them to a text file.
+
+    Saves ``tauclean_fom.png`` and ``tauclean_fom.txt`` to the current
+    working directory. Each panel shows one figure of merit, with the
+    prominent peaks of its third derivative or its optimum marked.
+
+    :param results: the CLEAN results, one per trial tau.
+    :param true_tau: the true scattering time, in ms, drawn as a vertical
+        line if given.
+    :param best_tau: the best-fit scattering time, in ms, drawn as a vertical
+        line if given.
+    :param best_tau_err: the uncertainty on ``best_tau``, in ms, drawn as a
+        shaded band if given.
+    :return: True if the figure was closed successfully.
+
+    .. code-block:: python
+
+        from tauclean.plotting import plot_figures_of_merit
+
+        plot_figures_of_merit(results, best_tau=1.2, best_tau_err=0.1)
+    """
     taus, base_foms = tau_search_analyzer.build_series(results)
     f_r = base_foms[0].values
     gamma = base_foms[1].values
@@ -140,7 +182,7 @@ def plot_figures_of_merit(
                     zorder=0.4,
                 )
                 tax.set_ylabel("abs(normalsed 3rd deriv.)")
-        elif fom["alt_operation"] != None:
+        elif fom["alt_operation"] is not None:
             fn = fom["alt_operation"]
             idx = fn(fom["values"])
             ax.plot(
@@ -157,7 +199,7 @@ def plot_figures_of_merit(
             fom_tau_idx = result.peak_indices[
                 0
             ]  # Use the first prominent peak
-        elif fom["alt_operation"] != None:
+        elif fom["alt_operation"] is not None:
             fom_tau_idx = fom["alt_operation"](fom["values"])
         else:
             fom_tau_idx = np.argmin(
@@ -182,7 +224,10 @@ def plot_figures_of_merit(
                 color="C2",
                 ls="--",
                 lw=1,
-                label=rf"onset threshold ({ONSET_K:g}$\times$ noise expectation)",
+                label=(
+                    rf"onset threshold ({ONSET_K:g}$\times$ noise "
+                    "expectation)"
+                ),
             )
             onset_tau = oversubtraction_onset(
                 taus, fom["values"], logger=logger
@@ -196,7 +241,7 @@ def plot_figures_of_merit(
                     zorder=0.4,
                 )
 
-        if fom["ylims"] != None:
+        if fom["ylims"] is not None:
             ax.set_ylim(fom["ylims"])
 
         if true_tau is not None:
@@ -256,7 +301,10 @@ def plot_figures_of_merit(
     header_fmt = (
         "{0:<7}  {1:<8}  {2:<8} {3:<8} {4:<8}  {5:<5}  {6:<5} {7:<7}\n"
     )
-    line_fmt = "{0:7.5f} {1: 8.6f} {2: 8.6f} {3: 8.6f} {4: 8.6f} {5:<5d} {6:<5d} {7:7.5f}\n"
+    line_fmt = (
+        "{0:7.5f} {1: 8.6f} {2: 8.6f} {3: 8.6f} {4: 8.6f} "
+        "{5:<5d} {6:<5d} {7:7.5f}\n"
+    )
     with open("tauclean_fom.txt", "w") as f:
         f.write(
             header_fmt.format(
@@ -290,8 +338,27 @@ def plot_figures_of_merit(
 
 
 def plot_clean_residuals(
-    initial_data, results: list[CleanResult], period=100.0
-):
+    initial_data: np.ndarray,
+    results: list[CleanResult],
+    period: float = 100.0,
+) -> bool:
+    """Plot the initial data and post-CLEAN residuals for each tau.
+
+    Saves one ``clean_residuals_<pbftype>-tau<tau>.png`` per result to the
+    current working directory, with the CLEAN threshold and off-pulse
+    regions highlighted.
+
+    :param initial_data: the original profile, one value per bin.
+    :param results: the CLEAN results, one per trial tau.
+    :param period: the pulse period, in ms.
+    :return: True if the last figure was closed successfully.
+
+    .. code-block:: python
+
+        from tauclean.plotting import plot_clean_residuals
+
+        plot_clean_residuals(profile, results, period=100.0)
+    """
     nbins = len(initial_data)
     x = bin_grid(nbins, period)
     dt = period / nbins
@@ -352,7 +419,16 @@ def plot_clean_residuals(
     return not plt.fignum_exists(fig.number)
 
 
-def _highlight_offpulse(ax, off_bins: np.ndarray, nbins: int, period: float):
+def _highlight_offpulse(
+    ax: Axes, off_bins: np.ndarray, nbins: int, period: float
+) -> None:
+    """Shade the off-pulse regions on an axis.
+
+    :param ax: the axis to draw on.
+    :param off_bins: the indices of the off-pulse bins.
+    :param nbins: the total number of profile bins.
+    :param period: the pulse period, in ms.
+    """
     off_mask = np.zeros(nbins, dtype=bool)
     off_mask[off_bins] = True
     boundaries = np.diff(np.r_[False, off_mask, False].astype(int))
@@ -371,7 +447,24 @@ def _highlight_offpulse(ax, off_bins: np.ndarray, nbins: int, period: float):
         )
 
 
-def plot_clean_components(results: list[CleanResult], period=100.0):
+def plot_clean_components(
+    results: list[CleanResult], period: float = 100.0
+) -> bool:
+    """Plot the CLEAN components for each tau.
+
+    Saves one ``clean_components_<pbftype>-tau<tau>.png`` per result to the
+    current working directory.
+
+    :param results: the CLEAN results, one per trial tau.
+    :param period: the pulse period, in ms.
+    :return: True if the last figure was closed successfully.
+
+    .. code-block:: python
+
+        from tauclean.plotting import plot_clean_components
+
+        plot_clean_components(results, period=100.0)
+    """
     taus = np.array([a.tau for a in results])
     clean_components = np.array([a.cc for a in results])
     nunique = np.array([a.ncc for a in results])
@@ -389,7 +482,11 @@ def plot_clean_components(results: list[CleanResult], period=100.0):
         ax.set_xlim(x.min(), x.max())
         ax.set_xlabel("Time (ms)")
         ax.set_ylabel("Clean component amplitude")
-        title = rf"$\tau$ = {t:g} ms,  total components added = {ntotal[i]},  unique components = {nunique[i]}"
+        title = (
+            rf"$\tau$ = {t:g} ms,  "
+            f"total components added = {ntotal[i]},  "
+            f"unique components = {nunique[i]}"
+        )
         ax.set_title(title)
 
         plt.savefig(
@@ -403,7 +500,29 @@ def plot_clean_components(results: list[CleanResult], period=100.0):
     return not plt.fignum_exists(fig.number)
 
 
-def plot_reconstruction(results: list[CleanResult], original, period=100.0):
+def plot_reconstruction(
+    results: list[CleanResult],
+    original: np.ndarray,
+    period: float = 100.0,
+) -> bool:
+    """Plot the reconstructed profile for each tau against the original.
+
+    Saves one ``reconstruction_<pbftype>-tau<tau>.png`` per result to the
+    current working directory, with the scaled PBF and restoring function
+    overlaid. Falls back to the ``thin`` kernel if a result's PBF type is
+    unknown.
+
+    :param results: the CLEAN results, one per trial tau.
+    :param original: the original profile, one value per bin.
+    :param period: the pulse period, in ms.
+    :return: True if the last figure was closed successfully.
+
+    .. code-block:: python
+
+        from tauclean.plotting import plot_reconstruction
+
+        plot_reconstruction(results, profile, period=100.0)
+    """
     taus = np.array([a.tau for a in results])
     recons = np.array([a.recon for a in results])
     restoring = np.array([a.rest_func for a in results])
@@ -502,7 +621,7 @@ def plot_instrumental_response(
     restoring_func: np.ndarray | None = None,
     restoring_width: float | None = None,
     filename: str = "instrumental_response.png",
-):
+) -> bool:
     """Plot the total instrumental response and (optionally) its components.
 
     :param response: the decimated total instrumental response function.
@@ -519,6 +638,25 @@ def plot_instrumental_response(
         restoring function, in ms, used in the legend label. Required if
         ``restoring_func`` is provided.
     :param filename: path to save the resulting figure to.
+    :return: True if the figure was closed successfully.
+
+    .. code-block:: python
+
+        import numpy as np
+        from tauclean.plotting import plot_instrumental_response
+        from tauclean.response import (
+            get_instrumental_response,
+            response_widths,
+        )
+
+        profile = np.zeros(256)
+        widths = response_widths(period=100.0, nbins=256, dm=50.0)
+        response, width, comps = get_instrumental_response(
+            profile, 100.0, return_components=True, **widths
+        )
+        plot_instrumental_response(
+            response, width, 100.0, components=comps
+        )
     """
     x = bin_grid(len(response), period)
 
@@ -583,7 +721,22 @@ def plot_instrumental_response(
     return not plt.fignum_exists(fig.number)
 
 
-def write_output(results: list[CleanResult]):
+def write_output(results: list[CleanResult]) -> None:
+    """Write the CLEAN components and reconstructions to text files.
+
+    Writes ``clean_components_<pbftype>-tau<tau>.txt`` and
+    ``reconstruction_<pbftype>-tau<tau>.txt`` (reconstruction and residual
+    columns, with the S/N summary in the header when available) per result
+    to the current working directory.
+
+    :param results: the CLEAN results, one per trial tau.
+
+    .. code-block:: python
+
+        from tauclean.plotting import write_output
+
+        write_output(results)
+    """
     taus = np.array([a.tau for a in results])
     clean_components = np.array([a.cc for a in results])
     pbftype = np.array([a.pbftype for a in results])

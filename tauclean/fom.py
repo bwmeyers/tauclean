@@ -1,9 +1,16 @@
-"""Object-oriented figures-of-merit models and analyzers."""
+"""Figures of merit (FOMs) for CLEAN runs and best-tau estimation.
+
+:class:`FigureOfMeritEvaluator` computes the figures of merit of a single
+CLEAN run, and :class:`TauSearchAnalyzer` combines them over a grid of trial
+scattering times (tau) into a best-tau estimate with an uncertainty.
+"""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.signal import find_peaks, savgol_filter
@@ -12,10 +19,26 @@ from scipy.stats import norm
 from .circular import bin_grid
 from .snr import SnrEstimate
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from .cleaner import CleanResult
+
 
 @dataclass(frozen=True)
 class FigureOfMeritSet:
-    """Figures of merit derived from a single CLEAN run."""
+    """Figures of merit derived from a single CLEAN run.
+
+    :param consistence: number of profile bins consistent with the off-pulse
+        noise (see :meth:`FigureOfMeritEvaluator.consistence`).
+    :param positivity: positivity FOM ``f_r`` of the residuals (see
+        :meth:`FigureOfMeritEvaluator.positivity`).
+    :param skewness: skewness FOM ``gamma`` of the CLEAN components (see
+        :meth:`FigureOfMeritEvaluator.skewness`).
+    :param total_rms: rms of the final residuals.
+    :param initial_off_rms: off-pulse rms of the input profile.
+    :param nbins: number of profile bins.
+    """
 
     consistence: int
     positivity: float
@@ -26,56 +49,87 @@ class FigureOfMeritSet:
 
     @property
     def combined(self) -> float:
+        """Return the mean of the positivity and skewness FOMs (``f_c``)."""
         return (self.positivity + self.skewness) / 2.0
 
     @property
     def residual_ratio(self) -> float:
+        """Return ``total_rms / initial_off_rms`` (the FOM ``r_sigma``)."""
         return self.total_rms / self.initial_off_rms
 
     @property
     def consistence_fraction(self) -> float:
+        """Return ``consistence / nbins`` (the FOM ``r_phi``)."""
         return self.consistence / self.nbins
 
 
 @dataclass(frozen=True)
 class TauEstimate:
-    """Selected best tau and uncertainty for a search run."""
+    """Selected best tau and uncertainty for a search run.
+
+    :param best_tau: best-estimate scattering time (ms); NaN if no FOM gave
+        an estimate.
+    :param uncertainty: uncertainty on ``best_tau`` (ms).
+    :param snr: peak S/N of the profile, with its trust level (``None`` if
+        unavailable).
+    :param reliability: plain-language note on how far to trust ``best_tau``
+        given the S/N (``None`` if unavailable).
+    """
 
     best_tau: float
     uncertainty: float
-    #: Peak S/N of the profile, with its trust level (None if unavailable).
     snr: SnrEstimate | None = None
-    #: Plain-language note on how far to trust ``best_tau`` given the S/N.
     reliability: str | None = None
 
 
 @dataclass(frozen=True)
 class FigureOfMeritSeries:
-    """Search-space values for one FOM across tau trials."""
+    """Search-space values for one FOM across tau trials.
+
+    :param name: short FOM name, e.g. ``"f_r"``; a key of
+        :data:`DEFAULT_FOM_WEIGHTS`.
+    :param values: FOM value at each trial tau.
+    :param label: matplotlib (mathtext) label for plots.
+    :param use_jerk: whether the FOM is searched for its 3rd-derivative
+        ("jerk") peaks when plotting.
+    :param alt_operation: function such as :func:`numpy.argmin` that returns
+        the index of the heuristic best tau from ``values``, or ``None`` if
+        there is no such fallback.
+    """
 
     name: str
-    values: np.ndarray
+    values: NDArray[np.float64]
     label: str
     use_jerk: bool
-    alt_operation: object | None
+    alt_operation: Callable[[NDArray[np.float64]], int] | None
 
 
 @dataclass(frozen=True)
 class FomPeakSearchResult:
-    """Outcome of the 3rd-derivative peak search for one FOM series."""
+    """Outcome of the 3rd-derivative peak search for one FOM series.
+
+    :param tau_estimate: tau estimate (ms) from the series, or ``None`` if
+        none could be made.
+    :param peak_indices: indices into the tau grid of the derivative peaks.
+    :param norm_derivative: absolute derivative normalised to a maximum of
+        one, or ``None`` if no derivative was computed.
+    :param multi_peak: whether more than one derivative peak was found.
+    :param used_heuristic: whether ``tau_estimate`` came from the heuristic
+        fallback (``alt_operation``) rather than a derivative peak.
+    """
 
     tau_estimate: float | None
-    peak_indices: np.ndarray
-    norm_derivative: np.ndarray | None
+    peak_indices: NDArray[np.intp]
+    norm_derivative: NDArray[np.float64] | None
     multi_peak: bool
     used_heuristic: bool
 
 
 def find_fom_tau_peaks(
-    taus: np.ndarray,
-    values: np.ndarray,
+    taus: NDArray[np.float64],
+    values: NDArray[np.float64],
     *,
-    alt_operation=None,
+    alt_operation: Callable[[NDArray[np.float64]], int] | None = None,
     smoothing_window_size: int | None = None,
     prominence_bounds: tuple[float | None, float | None] = (0.2, None),
     height_bounds: tuple[float | None, float | None] = (0.05, None),
@@ -84,12 +138,33 @@ def find_fom_tau_peaks(
     logger: logging.Logger | None = None,
     name: str = "",
 ) -> FomPeakSearchResult:
-    """Locate 3rd-derivative peaks in a FOM series and estimate its 'best' tau.
+    """Locate 3rd-derivative peaks in a FOM series and estimate its best tau.
 
     This is the single canonical implementation of the smoothing/derivative/
     peak-finding logic used to pick a per-FOM tau estimate; both
-    ``TauSearchAnalyzer.estimate_best_tau`` and ``plotting.plot_figures_of_merit``
-    call this function so their results stay consistent.
+    :meth:`TauSearchAnalyzer.estimate_best_tau` and
+    :func:`~tauclean.plotting.plot_figures_of_merit` call this function so
+    their results stay consistent.
+
+    :param taus: trial taus (ms), in increasing order.
+    :param values: FOM value at each trial tau.
+    :param alt_operation: heuristic fallback, e.g. :func:`numpy.argmin`,
+        returning the index of the chosen tau in ``values``; used when no
+        derivative peak is found. ``None`` disables the fallback.
+    :param smoothing_window_size: Savitzky-Golay window length (samples).
+        ``None`` uses one eighth of the series length. It is forced to an odd
+        value, larger than ``polyorder`` and no larger than the series.
+    :param prominence_bounds: ``(min, max)`` prominence of the normalised
+        derivative peaks, as for :func:`scipy.signal.find_peaks`.
+    :param height_bounds: ``(min, max)`` height of the normalised derivative
+        peaks, as for :func:`scipy.signal.find_peaks`.
+    :param polyorder: polynomial order of the Savitzky-Golay filter.
+    :param deriv_order: derivative order taken by the filter.
+    :param logger: logger for warnings; defaults to this module's logger.
+    :param name: FOM name, used in log messages.
+    :return: the peak search outcome. With one peak the estimate is its tau;
+        with several, the tau of the first. With none, or too few points,
+        the estimate comes from ``alt_operation`` (or is ``None``).
     """
     log = logger or logging.getLogger(__name__)
 
@@ -160,7 +235,8 @@ def find_fom_tau_peaks(
         )
     elif len(pidx) > 1:
         log.warning(
-            "Multiple peaks in the FOM (%s) derivative. Using first prominent peak.",
+            "Multiple peaks in the FOM (%s) derivative. "
+            "Using first prominent peak.",
             name,
         )
         return FomPeakSearchResult(
@@ -171,7 +247,8 @@ def find_fom_tau_peaks(
             False,
         )
         # return FomPeakSearchResult(
-        #     float(np.mean(taus[pidx[:2]])), pidx, np.abs(norm_deriv), True, False
+        #     float(np.mean(taus[pidx[:2]])), pidx, np.abs(norm_deriv),
+        #     True, False
         # )
 
     log.warning("Unable to find peaks in the FOM (%s) derivative.", name)
@@ -233,22 +310,54 @@ DEFAULT_FRACTIONAL_ERROR_FLOOR = 0.10
 
 
 def min_search_tau(period: float, nbins: int) -> float:
-    """Smallest trial tau (ms) to search, :data:`MIN_SEARCH_TAU_BINS` bins."""
+    """Return the smallest trial tau (ms) worth searching.
+
+    This is :data:`MIN_SEARCH_TAU_BINS` profile bins.
+
+    .. code-block:: python
+
+        from tauclean.fom import min_search_tau
+
+        min_search_tau(period=100.0, nbins=256)  # 0.78125 ms
+
+    :param period: pulse period (ms).
+    :param nbins: number of profile bins.
+    :return: the minimum trial tau (ms).
+    """
     return MIN_SEARCH_TAU_BINS * period / nbins
 
 
 def positivity_null_expectation(x: float = 1.5, m: float = 1.0) -> float:
-    """Expected value of the positivity FOM ``f_r`` for pure white Gaussian noise.
+    """Return the expected positivity FOM ``f_r`` for white Gaussian noise.
 
     For a zero-mean Gaussian residual with the same rms as ``off_rms``,
     ``E[f_r] = m * E[z^2 ; z < -x] = m * (x*phi(x) + Q(x))``, where ``phi`` is
     the standard normal density and ``Q`` its upper-tail probability
     (0.261 for ``x=1.5, m=1``).
+
+    :param x: depth of the negative-residual cut, in units of the off-pulse
+        rms.
+    :param m: positivity scale factor.
+    :return: the expected value of ``f_r``.
     """
     return float(m * (x * norm.pdf(x) + norm.sf(x)))
 
 
-def _threshold_onset(taus, f_r, threshold, log):
+def _threshold_onset(
+    taus: NDArray[np.float64],
+    f_r: NDArray[np.float64],
+    threshold: float,
+    log: logging.Logger,
+) -> float:
+    """Return the interpolated tau where ``f_r`` first exceeds a threshold.
+
+    :param taus: trial taus (ms).
+    :param f_r: positivity FOM at each trial tau.
+    :param threshold: level of ``f_r`` defining the onset.
+    :param log: logger for warnings.
+    :return: the onset tau (ms), or NaN if ``f_r`` never exceeds
+        ``threshold`` or already does at the first trial tau.
+    """
     above = np.flatnonzero(f_r > threshold)  # NaN compares False
     if above.size == 0:
         log.warning(
@@ -272,8 +381,26 @@ def _threshold_onset(taus, f_r, threshold, log):
 
 
 def _knee_onset(
-    taus, f_r, floor, ktop, subdivisions, min_points, log
+    taus: NDArray[np.float64],
+    f_r: NDArray[np.float64],
+    floor: float,
+    ktop: float,
+    subdivisions: int,
+    min_points: int,
+    log: logging.Logger,
 ) -> float:
+    """Return the knot of a two-segment linear fit to ``ln f_r`` vs tau.
+
+    :param taus: trial taus (ms).
+    :param f_r: positivity FOM at each trial tau.
+    :param floor: lower clip applied to ``f_r`` before taking the logarithm.
+    :param ktop: level of ``f_r`` above which larger taus are ignored.
+    :param subdivisions: knot grid points per trial-tau interval.
+    :param min_points: minimum number of trial taus on each side of a knot.
+    :param log: logger for warnings.
+    :return: the knee tau (ms), or NaN if there are too few points or the
+        curve does not steepen.
+    """
     n = len(f_r)
     top = np.flatnonzero(f_r > ktop)
     n = min(int(top[0]) + 2, n) if top.size else n
@@ -306,8 +433,8 @@ def _knee_onset(
 
 
 def oversubtraction_onset(
-    taus: np.ndarray,
-    f_r: np.ndarray,
+    taus: NDArray[np.float64],
+    f_r: NDArray[np.float64],
     k: float = ONSET_K,
     x: float = 1.5,
     m: float = 1.0,
@@ -340,6 +467,22 @@ def oversubtraction_onset(
     search must extend past the true tau; otherwise NaN is returned (the
     ``threshold`` method also returns NaN if ``f_r`` already exceeds the
     threshold at the smallest trial tau).
+
+    :param taus: trial taus (ms), in increasing order.
+    :param f_r: positivity FOM ``f_r`` at each trial tau.
+    :param k: onset threshold, in units of ``mu``.
+    :param x: depth parameter of ``f_r``, as in
+        :func:`positivity_null_expectation`.
+    :param m: scale parameter of ``f_r``, as in
+        :func:`positivity_null_expectation`.
+    :param method: ``"knee"`` or ``"threshold"``.
+    :param ktop: saturation level of the knee fit, in units of ``mu``.
+    :param subdivisions: knot grid points per trial-tau interval (knee).
+    :param min_points: minimum number of trial taus on each side of the knot
+        (knee).
+    :param logger: logger for warnings; defaults to this module's logger.
+    :return: the onset tau (ms), or NaN if it cannot be located.
+    :raises ValueError: when ``method`` is not ``"knee"`` or ``"threshold"``.
     """
     log = logger or logging.getLogger(__name__)
     if method not in ("knee", "threshold"):
@@ -362,28 +505,57 @@ def oversubtraction_onset(
 
 
 class FigureOfMeritEvaluator:
-    """Evaluate per-run figures of merit."""
+    """Evaluate per-run figures of merit.
 
-    def __init__(self, logger: logging.Logger | None = None):
+    :param logger: logger for warnings; defaults to this module's logger.
+    """
+
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        """Initialise the evaluator.
+
+        :param logger: logger for warnings; defaults to this module's logger.
+        """
         self.logger = logger or logging.getLogger(__name__)
 
     def consistence(
         self,
-        profile: np.ndarray,
+        profile: NDArray[np.float64],
         off_rms: float,
         off_mean: float = 0,
         threshold: float = 3.0,
     ) -> int:
+        """Count profile bins consistent with the off-pulse noise.
+
+        :param profile: profile (or residual) values.
+        :param off_rms: off-pulse rms.
+        :param off_mean: off-pulse mean.
+        :param threshold: tolerance, in units of ``off_rms``.
+        :return: the number of bins within ``threshold * off_rms`` of
+            ``off_mean``.
+        """
         consistent_points = abs(profile - off_mean) <= threshold * off_rms
         return int(np.sum(consistent_points.astype(int)))
 
     def positivity(
         self,
-        residuals: np.ndarray,
+        residuals: NDArray[np.float64],
         off_rms: float,
         m: float = 1.0,
         x: float = 1.5,
     ) -> float:
+        """Compute the positivity FOM ``f_r`` of the residuals.
+
+        This is ``m / (N * off_rms**2)`` times the sum of the squared
+        residuals below ``-x * off_rms``; it measures over-subtraction.
+
+        :param residuals: residual profile.
+        :param off_rms: off-pulse rms.
+        :param m: positivity scale factor.
+        :param x: depth of the negative-residual cut, in units of
+            ``off_rms``.
+        :return: the positivity FOM, or NaN (with a warning) if the residuals
+            are all zero or ``off_rms`` is zero.
+        """
         mask = np.zeros_like(residuals)
         mask[residuals < -x * off_rms] = 1
 
@@ -399,8 +571,20 @@ class FigureOfMeritEvaluator:
         )
 
     def skewness(
-        self, clean_components: np.ndarray, pulsar_period: float = 100.0
+        self,
+        clean_components: NDArray[np.float64],
+        pulsar_period: float = 100.0,
     ) -> float:
+        """Compute the skewness FOM ``gamma`` of the CLEAN components.
+
+        The components are treated as a weighted distribution of times on the
+        cyclic profile, and its third standardised moment is returned.
+
+        :param clean_components: CLEAN component amplitude in each bin.
+        :param pulsar_period: pulse period (ms).
+        :return: the skewness, or 0 if there are no components or only one
+            non-zero component (undefined).
+        """
         if not np.any(clean_components):
             return 0.0
 
@@ -433,8 +617,8 @@ class FigureOfMeritEvaluator:
 
     def evaluate(
         self,
-        profile: np.ndarray,
-        clean_components: np.ndarray,
+        profile: NDArray[np.float64],
+        clean_components: NDArray[np.float64],
         pulsar_period: float,
         total_rms: float,
         initial_off_rms: float,
@@ -443,6 +627,21 @@ class FigureOfMeritEvaluator:
         off_mean: float = 0.0,
         threshold: float = 3.0,
     ) -> FigureOfMeritSet:
+        """Evaluate all per-run figures of merit.
+
+        :param profile: profile (or residual) used for the consistence FOM.
+            The positivity FOM is also computed from it.
+        :param clean_components: CLEAN component amplitude in each bin.
+        :param pulsar_period: pulse period (ms).
+        :param total_rms: rms of the final residuals.
+        :param initial_off_rms: off-pulse rms of the input profile.
+        :param nbins: number of profile bins.
+        :param off_rms: off-pulse rms used by the consistence and positivity
+            FOMs.
+        :param off_mean: off-pulse mean for the consistence FOM.
+        :param threshold: consistence tolerance, in units of ``off_rms``.
+        :return: the figures of merit of the run.
+        """
         consistence = self.consistence(
             profile=profile,
             off_rms=off_rms,
@@ -462,14 +661,48 @@ class FigureOfMeritEvaluator:
 
 
 class TauSearchAnalyzer:
-    """Determine best tau from a sequence of CLEAN results."""
+    """Determine the best tau from a sequence of CLEAN results.
 
-    def __init__(self, logger: logging.Logger | None = None):
+    .. code-block:: python
+
+        import numpy as np
+
+        from tauclean import clean
+        from tauclean.fom import TauSearchAnalyzer, min_search_tau
+
+        rng = np.random.default_rng(1)
+        nbins, period = 256, 100.0
+        x = np.arange(nbins) * period / nbins
+        profile = np.exp(-0.5 * ((x - 30.0) / 1.5) ** 2)
+        profile += rng.normal(0.0, 0.05, nbins)
+
+        taus = np.geomspace(min_search_tau(period, nbins), 10.0, 30)
+        results = [clean(profile, tau=t, period=period) for t in taus]
+        estimate = TauSearchAnalyzer().estimate_best_tau(results)
+        print(estimate.best_tau, estimate.uncertainty)
+
+    :param logger: logger for messages; defaults to this module's logger.
+    """
+
+    def __init__(self, logger: logging.Logger | None = None) -> None:
+        """Initialise the analyzer.
+
+        :param logger: logger for messages; defaults to this module's logger.
+        """
         self.logger = logger or logging.getLogger(__name__)
 
     def build_series(
-        self, results
-    ) -> tuple[np.ndarray, list[FigureOfMeritSeries]]:
+        self, results: Sequence[CleanResult]
+    ) -> tuple[NDArray[np.float64], list[FigureOfMeritSeries]]:
+        """Build the FOM series across a set of trial taus.
+
+        The series are ``f_r`` (positivity), ``gamma`` (skewness), ``f_c``
+        (their mean), ``r_sigma`` (residual rms ratio) and ``r_phi``
+        (consistent fraction), in that order.
+
+        :param results: CLEAN results, one per trial tau.
+        :return: the trial taus (ms) and the FOM series.
+        """
         taus = np.array([result.tau for result in results])
         f_r = np.array(
             [result.figures_of_merit.positivity for result in results]
@@ -510,8 +743,11 @@ class TauSearchAnalyzer:
             ),
         ]
 
-    def _warn_unresolved_taus(self, results) -> None:
-        """Warn if the search includes taus below the resolvable minimum."""
+    def _warn_unresolved_taus(self, results: Sequence[CleanResult]) -> None:
+        """Warn if the search includes taus below the resolvable minimum.
+
+        :param results: CLEAN results, one per trial tau.
+        """
         if not results:
             return
         first = results[0]
@@ -525,7 +761,8 @@ class TauSearchAnalyzer:
             self.logger.warning(
                 "%d of the %d trial taus (down to %g ms) are below %g profile "
                 "bins (%g ms); such taus cannot be resolved and can throw the "
-                "best-tau estimate far off. Start the search at or above %g ms.",
+                "best-tau estimate far off. Start the search at or above "
+                "%g ms.",
                 len(small),
                 len(results),
                 min(small),
@@ -536,16 +773,16 @@ class TauSearchAnalyzer:
 
     def estimate_best_tau(
         self,
-        results,
+        results: Sequence[CleanResult],
         norm_fom_peak_height: float | None = None,
         norm_fom_peak_prominance: float | None = None,
         smoothing_window_size: int | None = None,
-        fom_weights: dict | None = None,
+        fom_weights: dict[str, float] | None = None,
         onset_k: float = ONSET_K,
         onset_method: str = "knee",
         fractional_error_floor: float = DEFAULT_FRACTIONAL_ERROR_FLOOR,
     ) -> TauEstimate:
-        """Weighted-mean best tau from several per-FOM estimates.
+        """Estimate the best tau as a weighted mean over several FOMs.
 
         Each figure of merit gives its own tau estimate: the five curves in
         :meth:`build_series` through 3rd-derivative peak finding, and
@@ -558,8 +795,28 @@ class TauSearchAnalyzer:
         The uncertainty is the weighted standard deviation of the individual
         estimates, the trial-grid step and ``fractional_error_floor`` times the
         best tau, added in quadrature. The floor represents the systematic
-        offset of the onset estimator seen in simulation (a few per cent); set it
-        to 0 to recover the pure disagreement-plus-grid-step error.
+        offset of the onset estimator seen in simulation (a few per cent);
+        set it to 0 to recover the pure disagreement-plus-grid-step error.
+
+        :param results: CLEAN results, one per trial tau, in increasing tau
+            order.
+        :param norm_fom_peak_height: upper bound on the height of the
+            normalised derivative peaks (``None`` for no bound).
+        :param norm_fom_peak_prominance: upper bound on the prominence of
+            the normalised derivative peaks (``None`` for no bound).
+        :param smoothing_window_size: Savitzky-Golay window length
+            (samples); see :func:`find_fom_tau_peaks`.
+        :param fom_weights: per-FOM weights in [0, 1], overriding
+            :data:`DEFAULT_FOM_WEIGHTS`; invalid values are set to 0 with a
+            warning and unknown names are ignored with a warning.
+        :param onset_k: onset threshold for :func:`oversubtraction_onset`.
+        :param onset_method: ``"knee"`` or ``"threshold"``; see
+            :func:`oversubtraction_onset`.
+        :param fractional_error_floor: fractional systematic floor on the
+            uncertainty; see :data:`DEFAULT_FRACTIONAL_ERROR_FLOOR`.
+        :return: the best tau and uncertainty (ms), with S/N information
+            when the results carry it. Both are NaN if no FOM gave an
+            estimate.
         """
         self._warn_unresolved_taus(results)
         taus, fom_series = self.build_series(results)
@@ -571,7 +828,8 @@ class TauSearchAnalyzer:
                 continue
             if not (isinstance(value, (int, float)) and 0 <= value <= 1):
                 self.logger.warning(
-                    "Weight for FOM=%s is not a number in the range 0 <= x <= 1! Setting to 0.",
+                    "Weight for FOM=%s is not a number in the range "
+                    "0 <= x <= 1! Setting to 0.",
                     key,
                 )
                 value = 0.0
@@ -667,7 +925,8 @@ class TauSearchAnalyzer:
         )
 
         self.logger.info(
-            "Best overall tau = %.2f +/- %.2f ms  (weighted mean, weighted error)",
+            "Best overall tau = %.2f +/- %.2f ms  "
+            "(weighted mean, weighted error)",
             fom_wt_mean_tau,
             wt_err,
         )
@@ -678,8 +937,16 @@ class TauSearchAnalyzer:
             results,
         )
 
-    def _with_reliability(self, estimate: TauEstimate, results) -> TauEstimate:
-        """Attach the profile S/N and a trust note, and log them."""
+    def _with_reliability(
+        self, estimate: TauEstimate, results: Sequence[CleanResult]
+    ) -> TauEstimate:
+        """Attach the profile S/N and a trust note, and log them.
+
+        :param estimate: the tau estimate to annotate.
+        :param results: CLEAN results; the first supplies the S/N.
+        :return: ``estimate``, with ``snr`` and ``reliability`` set when the
+            results carry an S/N.
+        """
         snr = getattr(results[0], "snr", None) if len(results) else None
         if snr is None:
             return estimate
