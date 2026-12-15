@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.integrate import trapezoid
 from scipy.interpolate import PchipInterpolator
 
 from .circular import center_to_origin, circ_convolve
@@ -390,10 +391,10 @@ def get_instrumental_response(
         return np.roll(out, profile.size // 2)
 
     decimated_resp = _decimate(response)
-    decimated_resp = decimated_resp / np.trapz(
+    decimated_resp = decimated_resp / trapezoid(
         y=decimated_resp, dx=pulse_period / profile.size
     )
-    resp_width = np.trapz(dx=oversamp_dt, y=response) / response.max()
+    resp_width = trapezoid(dx=oversamp_dt, y=response) / response.max()
 
     if return_components:
         dt = pulse_period / profile.size
@@ -402,7 +403,7 @@ def get_instrumental_response(
             if contribution.sum() > 0:
                 contribution = contribution / contribution.sum()
             decimated_comp = _decimate(contribution)
-            area = np.trapz(y=decimated_comp, dx=dt)
+            area = trapezoid(y=decimated_comp, dx=dt)
             if area > 0:
                 decimated_comp = decimated_comp / area
             components.append(
@@ -527,7 +528,7 @@ def get_restoring_function(
     )
     decimated = rest_func[::upfact]
     dt = pulse_period / len(profile)
-    area = np.trapz(y=decimated, dx=dt)
+    area = trapezoid(y=decimated, dx=dt)
     if area <= 0 or not np.isfinite(area):
         raise ValueError("Restoring function has invalid normalization area.")
     return decimated / area

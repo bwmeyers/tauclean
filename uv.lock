@@ -3054,7 +3054,7 @@ lint = [
 requires-dist = [
     { name = "matplotlib", specifier = ">=3.0.0" },
     { name = "numpy", specifier = ">=1.16.0" },
-    { name = "scipy", specifier = ">=1.2.0" },
+    { name = "scipy", specifier = ">=1.6.0" },
 ]
 
 [package.metadata.requires-dev]

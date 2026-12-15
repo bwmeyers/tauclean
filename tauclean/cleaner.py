@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.integrate import trapezoid
 
 from .circular import (
     bin_grid,
@@ -281,7 +282,7 @@ class Cleaner:
 
         active_logger.debug(
             "instr. response function area: %f (should be 1)",
-            np.trapz(x=x, y=inst_resp_func),
+            trapezoid(x=x, y=inst_resp_func),
         )
 
         if rest_func is None:
@@ -293,7 +294,7 @@ class Cleaner:
 
         active_logger.debug(
             "restoring function area: %f (should be 1)",
-            np.trapz(x=x, y=rest_func),
+            trapezoid(x=x, y=rest_func),
         )
 
         # Circular response with zero lag at index 0: the instrumental

@@ -10,6 +10,7 @@ from typing import ClassVar
 
 import numpy as np
 from scipy import stats
+from scipy.integrate import trapezoid
 from scipy.interpolate import BSpline, splrep
 
 from .circular import wrap_indices
@@ -110,14 +111,14 @@ class AutoWindowNoiseEstimator(NoiseEstimator):
             win = (
                 np.arange(idx - windowsize // 2, idx + windowsize // 2) % nbins
             )
-            integral[idx] = np.trapz(samples[win])
+            integral[idx] = trapezoid(samples[win])
 
         minidx = np.argmin(integral)
         off_bins = (
             np.arange(minidx - windowsize // 2, minidx + windowsize // 2)
             % nbins
         )
-        on_bins = bins[np.logical_not(np.in1d(bins, off_bins))]
+        on_bins = bins[np.logical_not(np.isin(bins, off_bins))]
         return off_bins, on_bins
 
 
@@ -242,7 +243,7 @@ class UserDefinedOnPulseNoiseEstimator(NoiseEstimator):
         )
         if len(self.ranges) > 1:
             on_bins = np.unique(on_bins)
-        off_bins = bins[np.logical_not(np.in1d(bins, on_bins))]
+        off_bins = bins[np.logical_not(np.isin(bins, on_bins))]
         return off_bins, on_bins
 
 
