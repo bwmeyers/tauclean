@@ -86,7 +86,7 @@ def test_plot_clean_residuals_highlights_all_offpulse_regions(
     )
 
     assert plot_clean_residuals(
-        clean_result.profile, [clean_result], period=500.0
+        clean_result.residual, [clean_result], period=500.0
     )
 
     assert len(figures) == 1
@@ -117,4 +117,4 @@ def test_write_output_preserves_clean_result_arrays(
     reconstruction = np.loadtxt(tmp_path / "reconstruction_thin-tau20.txt")
     np.testing.assert_allclose(components, result.cc)
     np.testing.assert_allclose(reconstruction[:, 0], result.recon)
-    np.testing.assert_allclose(reconstruction[:, 1], result.profile)
+    np.testing.assert_allclose(reconstruction[:, 1], result.residual)

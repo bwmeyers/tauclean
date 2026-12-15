@@ -47,7 +47,7 @@ if not logger.handlers:
 class CleanResult:
     """Typed output for a single CLEAN run at one tau value.
 
-    :param profile: final residual profile (baseline-corrected).
+    :param residual: final residual profile (baseline-corrected).
     :param init_off_rms: initial off-pulse rms.
     :param init_on_rms: initial on-pulse rms.
     :param nbins: number of profile bins.
@@ -80,7 +80,7 @@ class CleanResult:
     :param snr: peak S/N estimate of the input profile, if computed.
     """
 
-    profile: NDArray[np.float64]
+    residual: NDArray[np.float64]
     init_off_rms: float
     init_on_rms: float
     nbins: int
@@ -258,7 +258,7 @@ class Cleaner:
         ):
             raise ValueError("Profile noise properties are not initialized")
 
-        profile = np.copy(profile_data.baseline_corrected)
+        residual = np.copy(profile_data.baseline_corrected)
         init_off_rms = profile_data.initial_noise.off_rms
         init_on_rms = profile_data.initial_noise.on_rms
 
@@ -266,8 +266,8 @@ class Cleaner:
             self.component_window, nbins, on_pulse_bins, off_pulse_bins
         )
 
-        clean_components = np.zeros_like(profile)
-        delta = np.zeros_like(profile)
+        clean_components = np.zeros_like(residual)
+        delta = np.zeros_like(residual)
         delta[delta.size // 2] = 1.0
 
         inst_resp_func = self.inst_resp_func
@@ -337,22 +337,22 @@ class Cleaner:
                 break
 
             if not _keep_cleaning(
-                np.max(profile[on_pulse_bins]),
+                np.max(residual[on_pulse_bins]),
                 off_mean,
                 off_rms,
                 threshold=self.threshold,
             ):
                 break
             noise_limit = max(0.0, off_mean + self.threshold * off_rms)
-            eligible = profile > noise_limit
+            eligible = residual > noise_limit
             if component_mask is not None:
                 eligible &= component_mask
             if not np.any(eligible):
                 break
 
-            search_profile = np.where(eligible, profile, -np.inf)
-            imax = np.argmax(search_profile)
-            dmax = profile[imax]
+            search_residual = np.where(eligible, residual, -np.inf)
+            imax = np.argmax(search_residual)
+            dmax = residual[imax]
             niter += 1
             cc_amp = dmax * self.gain
 
@@ -387,16 +387,16 @@ class Cleaner:
             else:
                 component = init_off_rms * (component / component_peak)
 
-            if component.size != profile.size:
+            if component.size != residual.size:
                 active_logger.error(
                     "CLEAN component shape (%d) is not the same as the "
                     "profile (%d)!",
                     component.size,
-                    profile.size,
+                    residual.size,
                 )
                 raise ValueError
 
-            cleaned = profile - component
+            cleaned = residual - component
 
             if component_history is not None:
                 current_noise = profile_data.update_noise(cleaned)
@@ -418,12 +418,11 @@ class Cleaner:
                     )
                 )
 
-            profile = cleaned
+            residual = cleaned
 
         if niter == 0:
             active_logger.debug(
-                "No profile samples exceeded the CLEAN noise threshold "
-                "for tau=%g ms",
+                "No samples exceeded the CLEAN noise threshold for tau=%g ms",
                 tau,
             )
         elif niter == 1:
@@ -442,10 +441,10 @@ class Cleaner:
 
         n_unique = np.count_nonzero(clean_components)
 
-        final_noise = profile_data.update_noise(profile)
+        final_noise = profile_data.update_noise(residual)
 
         figures_of_merit = fom_evaluator.evaluate(
-            profile=profile,
+            residual=residual,
             clean_components=clean_components,
             pulsar_period=period,
             total_rms=final_noise.total_rms,
@@ -458,7 +457,7 @@ class Cleaner:
         recon = reconstruct(clean_components, rest_func)
 
         return CleanResult(
-            profile=profile,
+            residual=residual,
             init_off_rms=init_off_rms,
             init_on_rms=init_on_rms,
             nbins=nbins,

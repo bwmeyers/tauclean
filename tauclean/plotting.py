@@ -364,7 +364,7 @@ def plot_clean_residuals(
     dt = period / nbins
     _ = dt
     taus = np.array([a.tau for a in results])
-    residuals = np.array([a.profile for a in results])
+    residuals = np.array([a.residual for a in results])
     off_rms = np.array([a.off_rms for a in results])
     off_mean = np.array([a.off_mean for a in results])
     thresh = np.array([a.threshold for a in results])
@@ -526,7 +526,7 @@ def plot_reconstruction(
     taus = np.array([a.tau for a in results])
     recons = np.array([a.recon for a in results])
     restoring = np.array([a.rest_func for a in results])
-    residuals = np.array([a.profile for a in results])
+    residuals = np.array([a.residual for a in results])
     pbftype = np.array([a.pbftype for a in results])
     periodic = [a.periodic_kernel for a in results]
 
@@ -742,7 +742,7 @@ def write_output(results: list[CleanResult]) -> None:
     pbftype = np.array([a.pbftype for a in results])
     # stack the reconstructed profile with the residuals
     recon_resid = np.array(
-        [np.column_stack((a.recon, a.profile)) for a in results]
+        [np.column_stack((a.recon, a.residual)) for a in results]
     )
 
     for i, t in enumerate(taus):

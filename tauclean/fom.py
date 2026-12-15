@@ -519,26 +519,26 @@ class FigureOfMeritEvaluator:
 
     def consistence(
         self,
-        profile: NDArray[np.float64],
+        residual: NDArray[np.float64],
         off_rms: float,
         off_mean: float = 0,
         threshold: float = 3.0,
     ) -> int:
-        """Count profile bins consistent with the off-pulse noise.
+        """Count residual bins consistent with the off-pulse noise.
 
-        :param profile: profile (or residual) values.
+        :param residual: CLEAN residual profile, one value per bin.
         :param off_rms: off-pulse rms.
         :param off_mean: off-pulse mean.
         :param threshold: tolerance, in units of ``off_rms``.
         :return: the number of bins within ``threshold * off_rms`` of
             ``off_mean``.
         """
-        consistent_points = abs(profile - off_mean) <= threshold * off_rms
+        consistent_points = abs(residual - off_mean) <= threshold * off_rms
         return int(np.sum(consistent_points.astype(int)))
 
     def positivity(
         self,
-        residuals: NDArray[np.float64],
+        residual: NDArray[np.float64],
         off_rms: float,
         m: float = 1.0,
         x: float = 1.5,
@@ -548,7 +548,7 @@ class FigureOfMeritEvaluator:
         This is ``m / (N * off_rms**2)`` times the sum of the squared
         residuals below ``-x * off_rms``; it measures over-subtraction.
 
-        :param residuals: residual profile.
+        :param residual: CLEAN residual profile, one value per bin.
         :param off_rms: off-pulse rms.
         :param m: positivity scale factor.
         :param x: depth of the negative-residual cut, in units of
@@ -556,10 +556,10 @@ class FigureOfMeritEvaluator:
         :return: the positivity FOM, or NaN (with a warning) if the residuals
             are all zero or ``off_rms`` is zero.
         """
-        mask = np.zeros_like(residuals)
-        mask[residuals < -x * off_rms] = 1
+        mask = np.zeros_like(residual)
+        mask[residual < -x * off_rms] = 1
 
-        if np.all(residuals == 0) or off_rms == 0:
+        if np.all(residual == 0) or off_rms == 0:
             self.logger.warning(
                 "Positivity FOM is undefined (off_rms=%g); setting to NaN.",
                 off_rms,
@@ -567,7 +567,7 @@ class FigureOfMeritEvaluator:
             return np.nan
 
         return float(
-            (m / (len(residuals) * off_rms**2)) * np.sum(mask * residuals**2)
+            (m / (len(residual) * off_rms**2)) * np.sum(mask * residual**2)
         )
 
     def skewness(
@@ -617,7 +617,7 @@ class FigureOfMeritEvaluator:
 
     def evaluate(
         self,
-        profile: NDArray[np.float64],
+        residual: NDArray[np.float64],
         clean_components: NDArray[np.float64],
         pulsar_period: float,
         total_rms: float,
@@ -629,7 +629,7 @@ class FigureOfMeritEvaluator:
     ) -> FigureOfMeritSet:
         """Evaluate all per-run figures of merit.
 
-        :param profile: profile (or residual) used for the consistence FOM.
+        :param residual: profile (or residual) used for the consistence FOM.
             The positivity FOM is also computed from it.
         :param clean_components: CLEAN component amplitude in each bin.
         :param pulsar_period: pulse period (ms).
@@ -643,12 +643,12 @@ class FigureOfMeritEvaluator:
         :return: the figures of merit of the run.
         """
         consistence = self.consistence(
-            profile=profile,
+            residual=residual,
             off_rms=off_rms,
             off_mean=off_mean,
             threshold=threshold,
         )
-        positivity = self.positivity(profile, off_rms)
+        positivity = self.positivity(residual, off_rms)
         skewness = self.skewness(clean_components, pulsar_period=pulsar_period)
         return FigureOfMeritSet(
             consistence=consistence,

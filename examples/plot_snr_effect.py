@@ -408,7 +408,7 @@ def plot_residuals(
                 label="CLEAN threshold",
             )
             ax.plot(
-                x, best.profile, color="k", lw=0.7, label="residual", zorder=2
+                x, best.residual, color="k", lw=0.7, label="residual", zorder=2
             )
             ax.axhline(0, color="r", lw=0.5, ls=":")
             ax.set_ylim(-2 * half_band, 2 * half_band)

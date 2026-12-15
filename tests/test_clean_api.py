@@ -274,7 +274,7 @@ def test_clean_result_is_independent_of_component_tracking(
     tracked = clean(thin_profile, 20.0, track_components=True, **kwargs)
 
     assert plain.niter == tracked.niter > 1
-    for name in ("profile", "cc", "recon"):
+    for name in ("residual", "cc", "recon"):
         np.testing.assert_array_equal(
             getattr(plain, name), getattr(tracked, name)
         )
@@ -309,6 +309,6 @@ def test_figures_of_merit_use_the_initial_off_pulse_noise(
     result = clean(thin_profile, 120.0, period=500.0, gain=0.05)
 
     evaluator = FigureOfMeritEvaluator()
-    expected = evaluator.positivity(result.profile, result.init_off_rms)
+    expected = evaluator.positivity(result.residual, result.init_off_rms)
     assert result.figures_of_merit.positivity == pytest.approx(expected)
     assert result.off_rms != pytest.approx(result.init_off_rms)

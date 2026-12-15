@@ -22,9 +22,9 @@ def evaluator() -> FigureOfMeritEvaluator:
 def test_consistence_counts_values_within_threshold(
     evaluator: FigureOfMeritEvaluator,
 ) -> None:
-    profile = np.array([0.0, 0.5, -0.5, 4.0])
+    residual = np.array([0.0, 0.5, -0.5, 4.0])
 
-    assert evaluator.consistence(profile, off_rms=1.0, threshold=3.0) == 3
+    assert evaluator.consistence(residual, off_rms=1.0, threshold=3.0) == 3
 
 
 def test_positivity_handles_zero_and_negative_residuals(
