@@ -81,12 +81,14 @@ Key parameters for the :func:`tauclean.clean_api.clean` function:
   - ``'thick_exp'`` - Thick screen with exponential
   - ``'uniform_exp'`` - Uniform with exponential
 
+- **kernel** (:class:`tauclean.kernels.Kernel`): A Kernel object may be used 
+  to pass a customised instance instead of ``pbftype``. 
+  (default: ``None``, ``pbftype`` used as a key to search for built-in kernels)
 - **gain** (float): Loop gain for component scaling (default: 0.01)
 - **threshold** (float): Noise threshold for termination (default: 3.0)
 - **iter_limit** (int): Maximum iterations (default: 1000)
 - **periodic_kernel** (bool): Wrap the PBF around the pulse period, since the
-  profile is cyclic (default: ``True``). ``kernel`` may be used to pass a
-  :class:`tauclean.kernels.Kernel` instance instead of ``pbftype``.
+  profile is cyclic (default: ``True``). 
 - **component_window** (str): Where CLEAN components may be placed:
   ``'onpulse'``, ``'offpulse'``, ``'all'`` or comma-separated ``'START-END'``
   bin ranges (default: ``None``, no restriction).
@@ -98,6 +100,7 @@ Key parameters for the :func:`tauclean.clean_api.clean` function:
   assumed, and without ``rest_func`` a Gaussian with sigma of two profile
   bins.
 - **onpulse_estimator** (str): On-pulse region definition:
+
   - ``'auto'`` - Automatically determine on/off-pulse regions
     (quietest sliding window)
   - ``'spline'`` - Determine on/off-pulse regions from a periodic spline

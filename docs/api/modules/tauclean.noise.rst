@@ -7,12 +7,12 @@
    .. rubric:: Functions
 
    .. autosummary::
-
+   
       fit_whitest_spline
       ljung_box_pvalue
       runs_test_pvalue
       whiteness_score
-
+   
    .. rubric:: Classes
 
    .. autosummary::
