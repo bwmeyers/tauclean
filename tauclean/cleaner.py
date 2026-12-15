@@ -210,6 +210,15 @@ class Cleaner:
         )
         preconv = preconv / np.sum(preconv)
 
+        # The response peaks ``peak_lag`` bins after its zero lag (the PBF
+        # tail and the boxcars delay it). A CLEAN component marks the arrival
+        # time of the intrinsic emission, i.e. the zero lag of the response,
+        # so it is placed ``peak_lag`` bins before the residual maximum that
+        # the response peak must be subtracted from.
+        peak_lag = int(np.argmax(preconv))
+        if peak_lag > nbins // 2:
+            peak_lag -= nbins
+
         niter = 0
         component_history = (
             ComponentHistory() if self.track_components else None
@@ -256,15 +265,16 @@ class Cleaner:
             niter += 1
             cc_amp = dmax * self.gain
 
+            cc_idx = (imax - peak_lag) % nbins
             temp_clean_comp = np.zeros_like(clean_components)
-            temp_clean_comp[imax] = cc_amp
-            clean_components[imax] += cc_amp
+            temp_clean_comp[cc_idx] = cc_amp
+            clean_components[cc_idx] += cc_amp
 
-            # A CLEAN component is the circular response placed at imax; it
-            # is then shifted (cyclically) so its peak sits on imax.
-            component1 = np.roll(preconv, imax)
-            didx = imax - np.argmax(component1)
-            component = np.roll(component1, didx)
+            # The component is the circular response placed with its zero
+            # lag on the CLEAN component, which puts its peak on imax.
+            component1 = np.roll(preconv, cc_idx)
+            didx = peak_lag
+            component = component1
             component_peak = component.max()
             if not np.isfinite(component_peak) or component_peak <= 0:
                 active_logger.error(

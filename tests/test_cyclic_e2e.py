@@ -111,3 +111,47 @@ def test_thick_screen_edge_cleaning_keeps_only_positive_components(
         component.peak_value > 0
         for component in result.component_history.components
     )
+
+
+def test_clean_components_sit_at_the_intrinsic_position() -> None:
+    """Components mark the arrival of the emission, not the response peak.
+
+    The data are simulated with the boxcar response CLEAN assumes, whose
+    peak is delayed relative to the intrinsic pulse by the boxcar and the
+    PBF onset. The component centroid should still land on the intrinsic
+    pulse, to well within the width of the response.
+    """
+    from tauclean.response import get_instrumental_response
+
+    position, tau = 200, 5.0
+    dt = PERIOD_MS / NBINS
+    widths = {
+        "r_dm_width": 8 * dt,
+        "r_pb_width": dt,
+        "r_av_width": 0.0,
+        "r_pd_width": 0.0,
+    }
+    np.random.seed(3)
+    intrinsic = create_intrinsic_pulse([position], [3.0], [1.0], nbins=NBINS)
+    _, _, observed = create_scattered_profile(
+        intrinsic,
+        tau=tau,
+        widths=widths,
+        pbftype="thin",
+        period=PERIOD_MS,
+        snr=500.0,
+    )
+    response, _ = get_instrumental_response(observed, PERIOD_MS, **widths)
+
+    result = clean(
+        observed,
+        tau,
+        period=PERIOD_MS,
+        pbftype="thin",
+        iter_limit=20000,
+        inst_resp_func=response,
+    )
+
+    bins = np.arange(NBINS)
+    centroid = (bins * result.cc).sum() / result.cc.sum()
+    assert abs(centroid - position) < 1.0
