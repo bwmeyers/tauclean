@@ -49,6 +49,9 @@ docs = [
     "sphinx-rtd-theme>=1.3",
     "sphinx-autodoc-typehints>=1.25",
 ]
+lint = [
+    "ruff>=0.6",
+]
 
 [project.scripts]
 tauclean = "tauclean.scripts.cli_tauclean:main"
@@ -71,6 +74,23 @@ version-file = "tauclean/_version.py"
 
 [tool.ruff]
 line-length = 79
+extend-exclude = ["notebooks", "tauclean/_version.py"]
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes, I: import order, ANN: type annotations on
+# every function, D: docstrings (reST/Sphinx field lists, see clean_api),
+# RUF: ruff-specific checks.
+select = ["E", "F", "W", "I", "ANN", "D", "RUF"]
+ignore = [
+    "D203",  # one blank line before class docstring (conflicts with D211)
+    "D213",  # summary on the second line (conflicts with D212)
+    "D107",  # __init__ is documented by the class docstring
+    "D105",  # magic methods
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "D"]
+"tauclean/scripts/__init__.py" = ["D104"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
