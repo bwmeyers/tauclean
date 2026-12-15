@@ -30,6 +30,7 @@ from tauclean.fom import TauSearchAnalyzer, min_search_tau
 from tauclean.response import (
     get_instrumental_response,
     get_restoring_function,
+    instrumental_response_fwhm,
 )
 from tauclean.response import response_widths as tauclean_response_widths
 from tauclean.scripts.cli_simulate import (
@@ -115,12 +116,16 @@ def simulate(tau_ms: float, snr: float):
 
 
 def _clean_trial(profile: np.ndarray, tau: float):
-    inst_resp, inst_width = get_instrumental_response(
+    inst_resp, _ = get_instrumental_response(
         profile,
         PERIOD_MS,
         **response_widths(),
     )
-    rest_func = get_restoring_function(profile, PERIOD_MS, inst_width)
+    rest_func = get_restoring_function(
+        profile,
+        PERIOD_MS,
+        instrumental_response_fwhm(PERIOD_MS, **response_widths()),
+    )
     return clean(
         profile,
         tau,
