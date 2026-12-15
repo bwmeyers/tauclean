@@ -36,18 +36,11 @@ MAX_TAU_FRACTION = 0.2
 _RMS_ERR_FACTOR = 1.4
 
 _LEVEL_NOTES = {
-    "reliable": (
-        "S/N is high enough for tau recovery to be reliable "
-        "(within the validated range)."
-    ),
+    "reliable": "S/N is high. Recovered tau and uncertainty is reliable.",
     "marginal": (
-        "Marginal S/N: tau is typically biased low by 10-20% and the quoted "
-        "uncertainty is too small by roughly 1.5x; treat it as a lower limit."
+        "S/N is marginal. Recovered tau and uncertainty may be biased low."
     ),
-    "unreliable": (
-        "Low S/N: tau recovery fails in simulation (errors of 50% or more). "
-        "Do not rely on this estimate."
-    ),
+    "unreliable": "S/N is low. Recovered tau and uncertainty are dubious.",
     "unknown": "S/N could not be estimated (zero or undefined off-pulse rms).",
 }
 
