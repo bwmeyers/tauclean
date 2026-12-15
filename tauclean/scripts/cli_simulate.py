@@ -5,6 +5,7 @@ import sys
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.integrate import simpson as simps
+from scipy.interpolate import PchipInterpolator
 
 from ..circular import bin_grid, circ_convolve
 from ..kernels import KernelRegistry, get_kernel
@@ -51,14 +52,58 @@ def create_intrinsic_pulse(position, width, amps, nbins=2048):
     return f
 
 
+def _scatter_with_boxcars(intrinsic, kernel, tau, widths, period, oversample):
+    """Noise-free scattered profile for the boxcar instrumental response.
+
+    The pulse is interpolated onto a grid ``oversample`` times finer than the
+    profile, convolved (circularly) with the PBF and the DM-smearing, backend
+    and post-detection boxcars, and averaged over the cells of each profile
+    bin. The bin average is the ``r_pb`` boxcar, so ``r_pb_width`` is not
+    applied again.
+    """
+    nbins = len(intrinsic)
+    if oversample < 1 or oversample % 2 == 0:
+        raise ValueError("oversample must be a positive odd integer.")
+    nfine = nbins * oversample
+    dt_fine = period / nfine
+
+    # Fine cell k sits at (k - (oversample - 1) / 2) * dt_fine, so the mean
+    # time of the cells in bin i is exactly the bin time i * period / nbins.
+    t_bins = (
+        np.arange(nfine) - (oversample - 1) / 2
+    ) / oversample  # in bins
+    xs = np.append(np.arange(nbins), nbins)
+    ys = np.append(intrinsic, intrinsic[0])
+    with np.errstate(all="ignore"):  # flat (all-zero) stretches
+        fine_intrinsic = np.nan_to_num(
+            PchipInterpolator(xs, ys)(t_bins % nbins)
+        )
+
+    response = kernel(np.arange(nfine) * dt_fine, tau)
+    for key in ("r_dm_width", "r_av_width", "r_pd_width"):
+        width = float(widths.get(key, 0.0))
+        if width <= 0:
+            continue
+        ncells = min(nfine, max(1, int(np.round(width / dt_fine))))
+        box = np.zeros(nfine)
+        first = -(ncells // 2)
+        box[np.arange(first, first + ncells) % nfine] = 1.0
+        response = circ_convolve(response, box / box.sum())
+
+    fine = circ_convolve(fine_intrinsic, response / response.sum())
+    return fine.reshape(nbins, oversample).mean(axis=1)
+
+
 def create_scattered_profile(
     intrinsic,
     tau,
-    rest_width,
+    rest_width=None,
     pbftype="thin",
     period=100.0,
     snr=500.0,
     periodic_kernel=True,
+    widths=None,
+    oversample=15,
 ):
     """Take the intrinsic emission profile and apply the effects of a scattering screen to it, then add noise
 
@@ -67,11 +112,22 @@ def create_scattered_profile(
 
     :param intrinsic: intrinsic emission profile [array-like]
     :param tau: desired pulse broadening time scale (units: ms) [float]
-    :param rest_width: width of the telescope restoring function/impulse response (units: ms) [float]
+    :param rest_width: standard deviation of a Gaussian telescope response
+        (units: ms) [float]. Used only if ``widths`` is not given.
     :param pbftype: the type of PBF to use [string]
     :param period: pulsar period (units: ms)
     :param snr: nominal desired signal-to-noise ration
     :param periodic_kernel: wrap the scattering kernel around the pulse period (default) [bool]
+    :param widths: instrumental response component widths in ms, with keys
+        ``r_dm_width``, ``r_pb_width``, ``r_av_width`` and ``r_pd_width``
+        (see :func:`tauclean.response.response_widths`). If given, the
+        profile is simulated with the same model CLEAN assumes: the
+        intrinsic pulse is convolved with the PBF and the DM, backend and
+        post-detection boxcars on a finer grid, and then integrated over each
+        profile bin (the ``r_pb`` boxcar), rather than smoothed by a Gaussian
+        ``rest_width``. [dict]
+    :param oversample: number of fine-grid cells per profile bin used for the
+        boxcar model (should be odd so bins are centred on a cell) [int]
 
     :return: pbf [array-like], scattered profile [array-like], scattered profile with noise added [array-like]
     """
@@ -93,18 +149,24 @@ def create_scattered_profile(
     # so circular convolution neither truncates the scattering tail at the
     # profile edge nor shifts the profile. The causal kernel therefore moves
     # the peak later by an amount that depends on tau and the PBF shape.
-    lag = (x + 0.5 * period) % period - 0.5 * period
-    restoring_function = gaussian(lag, 0.0, rest_width)
-
-    # The observed pulse shape is the convolution of:
-    # - the true signal,
-    # - the telescope response function,
-    # - the scattering kernel, and
-    # - some Gaussian radiometer noise
-    response = circ_convolve(intrinsic, restoring_function) / np.sum(
-        restoring_function
-    )
-    scattered = circ_convolve(response, h) / np.sum(h)
+    if widths is not None:
+        scattered = _scatter_with_boxcars(
+            intrinsic, kernel, tau, widths, period, oversample
+        )
+    elif rest_width is not None:
+        # The observed pulse shape is the convolution of:
+        # - the true signal,
+        # - the telescope response function,
+        # - the scattering kernel, and
+        # - some Gaussian radiometer noise
+        lag = (x + 0.5 * period) % period - 0.5 * period
+        restoring_function = gaussian(lag, 0.0, rest_width)
+        response = circ_convolve(intrinsic, restoring_function) / np.sum(
+            restoring_function
+        )
+        scattered = circ_convolve(response, h) / np.sum(h)
+    else:
+        raise ValueError("Provide either `widths` or `rest_width`.")
 
     # And do the same for the PBF, then re-normalise it to unit area
     h = h / simps(x=x, y=h)
@@ -417,9 +479,8 @@ def main():
         )
         args.a = [args.a[0]]
 
-    # The instrumental response components. The simulated data are smoothed by
-    # a Gaussian whose width is their quadrature sum (the DM smearing is
-    # that of the lowest, i.e. worst, channel).
+    # The instrumental response components, applied as the boxcars CLEAN
+    # assumes (the DM smearing is that of the lowest, i.e. worst, channel).
     widths = response_widths(
         args.p,
         args.n,
@@ -437,14 +498,11 @@ def main():
     logger.info("Backend time averaging: %g ms", widths["r_av_width"])
     logger.info("Post-detection time averaging: %g ms", widths["r_pd_width"])
 
-    restoring_width = np.sqrt(sum(w**2 for w in widths.values()))
-    logger.info("Restoring function width: %g ms", restoring_width)
-
     i = create_intrinsic_pulse(args.m, args.w, args.a, nbins=args.n)
     k, s, o = create_scattered_profile(
         i,
         args.t,
-        restoring_width,
+        widths=widths,
         pbftype=args.k,
         period=args.p,
         snr=args.s,

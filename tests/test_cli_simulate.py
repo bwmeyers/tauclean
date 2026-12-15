@@ -138,3 +138,67 @@ def test_periodic_kernel_changes_thick_screen_and_can_be_disabled() -> None:
     assert s_per.sum() == pytest.approx(intrinsic.sum(), rel=1e-6)
     assert s_lin.sum() == pytest.approx(intrinsic.sum(), rel=1e-6)
     assert not np.allclose(s_per, s_lin, rtol=1e-2, atol=1e-3)
+
+
+def _boxcar_widths(period: float, nbins: int, **kw: float) -> dict[str, float]:
+    base = {
+        "r_dm_width": 0.0,
+        "r_pb_width": period / nbins,
+        "r_av_width": 0.0,
+        "r_pd_width": 0.0,
+    }
+    base.update(kw)
+    return base
+
+
+def test_boxcar_simulation_conserves_area_and_position() -> None:
+    nbins, period = 256, 128.0
+    intrinsic = create_intrinsic_pulse([100], [3.0], [1.0], nbins=nbins)
+
+    _, scattered, _ = create_scattered_profile(
+        intrinsic,
+        tau=0.01,
+        widths=_boxcar_widths(period, nbins, r_dm_width=1.0),
+        period=period,
+    )
+
+    assert np.isclose(scattered.sum(), intrinsic.sum(), rtol=1e-3)
+    assert abs(int(np.argmax(scattered)) - 100) <= 1
+
+
+def test_boxcar_simulation_broadens_by_the_boxcar_widths() -> None:
+    nbins, period = 512, 128.0
+    intrinsic = create_intrinsic_pulse([200], [3.0], [1.0], nbins=nbins)
+    x = np.arange(nbins)
+
+    def sigma(widths: dict[str, float]) -> float:
+        _, s, _ = create_scattered_profile(
+            intrinsic, tau=0.01, widths=widths, period=period
+        )
+        mean = (x * s).sum() / s.sum()
+        return float(np.sqrt(((x - mean) ** 2 * s).sum() / s.sum()))
+
+    dt = period / nbins
+    narrow = sigma(_boxcar_widths(period, nbins))
+    wide = sigma(_boxcar_widths(period, nbins, r_dm_width=8 * dt))
+
+    # A boxcar of width w adds variance w^2 / 12 (in bins^2) to the pulse.
+    assert wide**2 - narrow**2 == pytest.approx(8**2 / 12, rel=0.1)
+
+
+def test_scattered_profile_requires_a_response() -> None:
+    intrinsic = create_intrinsic_pulse([20], [3.0], [1.0], nbins=64)
+    with pytest.raises(ValueError, match="widths"):
+        create_scattered_profile(intrinsic, tau=2.0, period=64.0)
+
+
+def test_boxcar_simulation_rejects_even_oversample() -> None:
+    intrinsic = create_intrinsic_pulse([20], [3.0], [1.0], nbins=64)
+    with pytest.raises(ValueError, match="odd"):
+        create_scattered_profile(
+            intrinsic,
+            tau=2.0,
+            widths=_boxcar_widths(64.0, 64),
+            period=64.0,
+            oversample=4,
+        )
