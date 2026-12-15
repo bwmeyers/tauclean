@@ -141,20 +141,10 @@ def main() -> None:
     obs_group.add_argument(
         "-p",
         "--period",
-        metavar="P",
+        metavar="PERIOD",
         type=float,
         default=100.0,
         help="Pulsar period (in ms)",
-    )
-
-    obs_group.add_argument(
-        "--coherent",
-        action="store_true",
-        default=False,
-        help="Whether the data are coherently de-dispersed. If so, there is "
-        "no intra-channel dispersive smearing, so the DM smearing term of "
-        "the instrumental response is zero and the DM, frequency, "
-        "bandwidth and channel options are not used.",
     )
 
     obs_group.add_argument(
@@ -168,6 +158,16 @@ def main() -> None:
     )
 
     obs_group.add_argument(
+        "--coherent",
+        action="store_true",
+        default=False,
+        help="Whether the data are coherently de-dispersed. If so, there is "
+        "no intra-channel dispersive smearing, so the DM smearing term of "
+        "the instrumental response is zero and the DM, frequency, "
+        "bandwidth and channel options are not used.",
+    )
+
+    obs_group.add_argument(
         "-f",
         "--freq",
         metavar="FREQ",
@@ -178,7 +178,7 @@ def main() -> None:
 
     obs_group.add_argument(
         "-b",
-        "--bw",
+        "--bandwidth",
         metavar="BW",
         type=float,
         default=0.256,
@@ -196,8 +196,7 @@ def main() -> None:
     )
 
     obs_group.add_argument(
-        "-r",
-        "--native_dt",
+        "--native-dt",
         metavar="NATIVE_TIME_RES",
         type=float,
         default=0.0,
@@ -207,7 +206,7 @@ def main() -> None:
     )
 
     obs_group.add_argument(
-        "--post_dt",
+        "--post-dt",
         metavar="POST_DET_TIME",
         type=float,
         default=0.0,
@@ -223,7 +222,7 @@ def main() -> None:
     tau_group.add_argument(
         "-t",
         "--tau",
-        metavar="tau",
+        metavar="TAU",
         type=float,
         default=None,
         help="Nominal pulse broadening time scale to use when deconvolving "
@@ -244,7 +243,7 @@ def main() -> None:
     clean_group.add_argument(
         "-k",
         "--kernel",
-        metavar="pbf",
+        metavar="PBF_TYPE",
         default="thin",
         choices=KernelRegistry.choices(),
         help="The type of PBF kernel to use during the deconvolution. "
@@ -275,8 +274,9 @@ def main() -> None:
     )
 
     clean_group.add_argument(
-        "--thresh",
-        metavar="sigma",
+        "-T",
+        "--clean-threshold",
+        metavar="CLEAN_THRESH",
         type=float,
         default=3.0,
         help="On-pulse data threshold (units of off-pulse rms noise) to "
@@ -286,7 +286,7 @@ def main() -> None:
     clean_group.add_argument(
         "-g",
         "--gain",
-        metavar="gain",
+        metavar="LOOP_GAIN",
         type=float,
         default=0.01,
         help="Loop gain (scaling factor << 1) used to weight component "
@@ -294,8 +294,8 @@ def main() -> None:
     )
 
     clean_group.add_argument(
-        "--iterlim",
-        metavar="N",
+        "--iter-lim",
+        metavar="ITER_LIM",
         type=int,
         default=100000,
         help="Limit the number of iterations for each trial value, regardless "
@@ -355,7 +355,6 @@ def main() -> None:
         + "). 'onset' is the over-subtraction onset of f_r.",
     )
 
-    other_group = parser.add_argument_group("Other options")
     output_group = parser.add_argument_group("Output options")
     output_group.add_argument(
         "-O",
@@ -387,7 +386,6 @@ def main() -> None:
     )
 
     other_group = parser.add_argument_group("Other options")
-
     other_group.add_argument(
         "--truth",
         type=float,
@@ -490,7 +488,7 @@ def execute_tauclean(args: argparse.Namespace) -> None:
             nbins,
             dm=args.dm,
             freq=args.freq,
-            bw=args.bw,
+            bw=args.bandwidth,
             nchan=args.nchan,
             native_dt_us=args.native_dt,
             post_dt_us=args.post_dt,
@@ -536,8 +534,8 @@ def execute_tauclean(args: argparse.Namespace) -> None:
         "period": args.period,
         "gain": args.gain,
         "kernel": kernel,
-        "iter_limit": args.iterlim,
-        "threshold": args.thresh,
+        "iter_limit": args.iter_lim,
+        "threshold": args.clean_threshold,
         "inst_resp_func": inst_resp_fn,
         "rest_func": restoring_fn,
         "onpulse_estimator": args.onpulse,

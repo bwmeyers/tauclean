@@ -90,9 +90,9 @@ it). A single `-t` below the limit only produces a warning.
 #### Instrumental response and the reconstruction
 
 `tauclean` models the instrumental response r(t) as the convolution of four boxcars (Bhat et al. 2003, eq. 9):
-DM smearing across the lowest frequency channel (zero with `--coherent`; set by `--dm`, `--freq`, `--bw`, `--nchan`),
-the profile bin width (`--period / nbins`), backend time averaging before folding (`--native_dt`, in microseconds) and any
-extra post-detection averaging (`--post_dt`, in microseconds). Both `--native_dt` and `--post_dt` default to zero, i.e.
+DM smearing across the lowest frequency channel (zero with `--coherent`; set by `--dm`, `--freq`, `--bandwidth`, `--nchan`),
+the profile bin width (`--period / nbins`), backend time averaging before folding (`--native-dt`, in microseconds) and any
+extra post-detection averaging (`--post-dt`, in microseconds). Both `--native-dt` and `--post-dt` default to zero, i.e.
 not modelled. Each trial CLEAN subtracts the response convolved with the PBF at the residual maximum, and records a
 CLEAN component at the _arrival time_ of that emission (the zero lag of the response, which precedes the peak of the
 scattered response by the PBF onset and the boxcar widths).

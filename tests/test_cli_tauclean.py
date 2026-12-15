@@ -20,7 +20,7 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "period": 500.0,
         "dm": 0.0,
         "freq": 1.4,
-        "bw": 0.256,
+        "bandwidth": 0.256,
         "nchan": 1024,
         "coherent": True,
         "native_dt": 100.0,
@@ -30,9 +30,9 @@ def _args(profile: str, **overrides: object) -> argparse.Namespace:
         "onpulse": "auto",
         "cc_window": None,
         "component_scaling": "gain",
-        "thresh": 3.0,
+        "clean_threshold": 3.0,
         "gain": 0.05,
-        "iterlim": 2,
+        "iter_lim": 2,
         "ncpus": 1,
         "fast_response": False,
         "outdir": ".",
@@ -71,7 +71,7 @@ def test_tauclean_main_parses_and_executes(
             "500",
             "--onpulse",
             "auto",
-            "--iterlim",
+            "--iter-lim",
             "2",
             "--ncpus",
             "1",
@@ -141,7 +141,7 @@ def test_plots_and_outdir_options_control_the_output(
             "20",
             "--period",
             "500",
-            "--iterlim",
+            "--iter-lim",
             "2",
             "--ncpus",
             "1",
@@ -220,7 +220,9 @@ def test_cli_search_reports_the_snr_with_the_best_tau(
 
     with caplog.at_level("INFO"):
         execute_tauclean(
-            _args(str(profile), tau=None, search=[10.0, 30.0, 5.0], iterlim=50)
+            _args(
+                str(profile), tau=None, search=[10.0, 30.0, 5.0], iter_lim=50
+            )
         )
 
     assert any("Peak S/N" in r.getMessage() for r in caplog.records)
@@ -257,7 +259,7 @@ def test_response_components_are_passed_through(
             coherent=False,
             dm=50.0,
             freq=0.154,
-            bw=0.03072,
+            bandwidth=0.03072,
             nchan=3072,
             native_dt=200.0,
             post_dt=300.0,
@@ -306,7 +308,16 @@ def test_post_dt_option_is_parsed(monkeypatch) -> None:
     monkeypatch.setattr(
         sys,
         "argv",
-        ["tauclean", "p.txt", "--tau", "20", "--post_dt", "250", "-r", "50"],
+        [
+            "tauclean",
+            "p.txt",
+            "--tau",
+            "20",
+            "--post-dt",
+            "250",
+            "--native-dt",
+            "50",
+        ],
     )
 
     cli.main()
@@ -384,3 +395,77 @@ def test_single_tau_below_resolvable_minimum_warns(
         execute_tauclean(_args(str(profile), tau=0.2))
 
     assert "cannot be resolved" in caplog.text
+
+
+def test_cli_options_reach_the_core_code(
+    thin_profile: np.ndarray, tmp_path, serial_pool, monkeypatch
+) -> None:
+    import tauclean.scripts.cli_tauclean as cli
+
+    profile = tmp_path / "profile.txt"
+    np.savetxt(profile, thin_profile)
+    clean_kwargs: dict[str, object] = {}
+    widths: dict[str, float] = {}
+    original_clean = cli.clean
+    original_response = cli.get_instrumental_response
+
+    def spy_clean(data, tau, **kwargs):
+        clean_kwargs.update(kwargs)
+        return original_clean(data, tau, **kwargs)
+
+    def spy_response(data, period, **kwargs):
+        if not kwargs.get("return_components"):
+            widths.update(kwargs)
+        return original_response(data, period, **kwargs)
+
+    monkeypatch.setattr(cli, "clean", spy_clean)
+    monkeypatch.setattr(cli, "get_instrumental_response", spy_response)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "tauclean",
+            str(profile),
+            "--tau",
+            "20",
+            "--period",
+            "500",
+            "--dm",
+            "50",
+            "--freq",
+            "0.154",
+            "--bandwidth",
+            "0.03072",
+            "--nchan",
+            "3072",
+            "--native-dt",
+            "200",
+            "--post-dt",
+            "300",
+            "--clean-threshold",
+            "4.5",
+            "--gain",
+            "0.05",
+            "--iter-lim",
+            "3",
+            "--ncpus",
+            "1",
+            "--plots",
+            "none",
+            "--nowrite",
+        ],
+    )
+
+    cli.main()
+
+    assert clean_kwargs["threshold"] == 4.5
+    assert clean_kwargs["iter_limit"] == 3
+    assert clean_kwargs["gain"] == 0.05
+    assert clean_kwargs["period"] == 500.0
+    assert widths["r_av_width"] == pytest.approx(0.2)
+    assert widths["r_pd_width"] == pytest.approx(0.3)
+    from tauclean.response import channel_dm_smear
+
+    assert widths["r_dm_width"] == pytest.approx(
+        channel_dm_smear(50.0, 0.154, 0.03072, 3072)
+    )

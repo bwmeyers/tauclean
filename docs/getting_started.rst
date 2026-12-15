@@ -54,8 +54,8 @@ The package includes two command-line scripts:
 
     tauclean --help
 
-Observing details (``--dm``, ``--freq``, ``--bw``, ``--nchan``,
-``--native_dt``, ``--post_dt``, ``--coherent``) set the instrumental response
+Observing details (``--dm``, ``--freq``, ``--bandwidth``, ``--nchan``,
+``--native-dt``, ``--post-dt``, ``--coherent``) set the instrumental response
 described below.
 
 **simulate** - Generate simulated pulsar profiles, scattered by the PBF and
