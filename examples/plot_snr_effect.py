@@ -105,9 +105,9 @@ def simulate(tau_ms: float, snr: float):
     _, _, observed = create_scattered_profile(
         intrinsic,
         tau_ms,
-        # The simulated smoothing is a Gaussian whose width is the quadrature
-        # sum of the response components, as in the ``simulate`` CLI.
-        rest_width=float(np.sqrt(sum(w**2 for w in response_widths().values()))),
+        # Simulate with the same boxcar response components CLEAN assumes,
+        # as in the ``simulate`` CLI.
+        widths=response_widths(),
         pbftype=PBF,
         period=PERIOD_MS,
         snr=snr,
