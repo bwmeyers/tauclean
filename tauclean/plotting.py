@@ -88,6 +88,9 @@ def plot_figures_of_merit(
 
         plot_figures_of_merit(results, best_tau=1.2, best_tau_err=0.1)
     """
+    if not results:
+        logger.warning("No results to plot the figures of merit for.")
+        return False
     taus, base_foms = tau_search_analyzer.build_series(results)
     f_r = base_foms[0].values
     gamma = base_foms[1].values
@@ -152,6 +155,7 @@ def plot_figures_of_merit(
 
     fig, axs = plt.subplots(ncols=3, nrows=2, sharex="all", figsize=(24, 6))
     for fom, ax in zip(foms, axs.flatten()):
+        result = None
         ax.plot(taus, fom["values"], marker="o", color="C0", label="FOM")
         ax.set_ylabel(fom["label"], fontsize=20)
 
@@ -192,7 +196,7 @@ def plot_figures_of_merit(
         # Plot the current FOM's best tau as a vertical dashed line,
         # regardless of whether it was found via the derivative or alt_op
         if (
-            fom["use_jerk"]
+            result is not None
             and result.peak_indices is not None
             and len(result.peak_indices) > 0
         ):
@@ -359,10 +363,11 @@ def plot_clean_residuals(
 
         plot_clean_residuals(profile, results, period=100.0)
     """
+    if not results:
+        logger.warning("No results to plot residuals for.")
+        return False
     nbins = len(initial_data)
     x = bin_grid(nbins, period)
-    dt = period / nbins
-    _ = dt
     taus = np.array([a.tau for a in results])
     residuals = np.array([a.residual for a in results])
     off_rms = np.array([a.off_rms for a in results])
@@ -465,6 +470,9 @@ def plot_clean_components(
 
         plot_clean_components(results, period=100.0)
     """
+    if not results:
+        logger.warning("No results to plot CLEAN components for.")
+        return False
     taus = np.array([a.tau for a in results])
     clean_components = np.array([a.cc for a in results])
     nunique = np.array([a.ncc for a in results])
@@ -523,6 +531,9 @@ def plot_reconstruction(
 
         plot_reconstruction(results, profile, period=100.0)
     """
+    if not results:
+        logger.warning("No results to plot reconstructions for.")
+        return False
     taus = np.array([a.tau for a in results])
     recons = np.array([a.recon for a in results])
     restoring = np.array([a.rest_func for a in results])

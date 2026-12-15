@@ -118,3 +118,15 @@ def test_write_output_preserves_clean_result_arrays(
     np.testing.assert_allclose(components, result.cc)
     np.testing.assert_allclose(reconstruction[:, 0], result.recon)
     np.testing.assert_allclose(reconstruction[:, 1], result.residual)
+
+
+def test_plotting_with_no_results_returns_false(
+    thin_profile: np.ndarray, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert not plot_figures_of_merit([])
+    assert not plot_clean_residuals(thin_profile, [])
+    assert not plot_clean_components([])
+    assert not plot_reconstruction([], thin_profile)
+    assert list(tmp_path.iterdir()) == []
