@@ -94,8 +94,7 @@ def test_plot_clean_residuals_highlights_all_offpulse_regions(
     for ax in figures[0].axes:
         spans = [patch for patch in ax.patches if patch.get_alpha() == 0.15]
         assert [
-            (span.get_x(), span.get_x() + span.get_width())
-            for span in spans
+            (span.get_x(), span.get_x() + span.get_width()) for span in spans
         ] == [
             (0.0, 3 * bin_width),
             (8 * bin_width, 10 * bin_width),

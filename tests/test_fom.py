@@ -103,7 +103,14 @@ def test_tau_search_short_grid_falls_back_to_heuristics() -> None:
 
 def _spread_components(center: int, nbins: int = 256) -> np.ndarray:
     comps = np.zeros(nbins)
-    for offset, amp in {-3: 0.5, -1: 1.0, 0: 3.0, 1: 1.0, 2: 0.5, 6: 0.8}.items():
+    for offset, amp in {
+        -3: 0.5,
+        -1: 1.0,
+        0: 3.0,
+        1: 1.0,
+        2: 0.5,
+        6: 0.8,
+    }.items():
         comps[(center + offset) % nbins] = amp
     return comps
 
@@ -112,7 +119,9 @@ def _spread_components(center: int, nbins: int = 256) -> np.ndarray:
 def test_skewness_is_independent_of_position_in_cyclic_profile(
     evaluator: FigureOfMeritEvaluator, center: int
 ) -> None:
-    reference = evaluator.skewness(_spread_components(128), pulsar_period=500.0)
+    reference = evaluator.skewness(
+        _spread_components(128), pulsar_period=500.0
+    )
     assert reference > 0
 
     shifted = evaluator.skewness(
@@ -128,9 +137,10 @@ def test_skewness_matches_linear_value_away_from_edges(
     comps = _spread_components(128)
     t = 500.0 * np.arange(comps.size) / comps.size
     mean = np.average(t, weights=comps)
-    expected = np.average((t - mean) ** 3, weights=comps) / np.average(
-        (t - mean) ** 2, weights=comps
-    ) ** 1.5
+    expected = (
+        np.average((t - mean) ** 3, weights=comps)
+        / np.average((t - mean) ** 2, weights=comps) ** 1.5
+    )
 
     assert evaluator.skewness(comps, pulsar_period=500.0) == pytest.approx(
         expected, rel=1e-6
@@ -156,9 +166,9 @@ def test_oversubtraction_onset_interpolates_threshold_crossing() -> None:
     thr = 3.0 * positivity_null_expectation()
     taus = np.array([1.0, 2.0, 3.0, 4.0])
     f_r = np.array([0.1, 0.2, thr - 0.5, thr + 0.5])  # crosses mid-way 3 -> 4
-    assert oversubtraction_onset(taus, f_r, method="threshold") == pytest.approx(
-        3.5
-    )
+    assert oversubtraction_onset(
+        taus, f_r, method="threshold"
+    ) == pytest.approx(3.5)
 
 
 def test_oversubtraction_onset_nan_when_edge_not_bracketed() -> None:
@@ -188,8 +198,10 @@ def test_knee_onset_finds_edge_despite_pre_edge_drift(drift: float) -> None:
     mu = positivity_null_expectation()
     taus = np.linspace(0.5, 15.0, 59)
     edge = 10.0
-    ln_f = np.log(2.0 * mu) + drift * np.maximum(taus, 0) + np.where(
-        taus > edge, 0.9 * (taus - edge), 0.0
+    ln_f = (
+        np.log(2.0 * mu)
+        + drift * np.maximum(taus, 0)
+        + np.where(taus > edge, 0.9 * (taus - edge), 0.0)
     )
     f_r = np.exp(ln_f)
     assert f_r.max() > 3 * mu
@@ -242,7 +254,9 @@ def test_estimate_best_tau_uses_onset_and_weights() -> None:
 def test_estimate_best_tau_all_weights_zero_returns_nan() -> None:
     analyzer = TauSearchAnalyzer()
     results = _fake_results([0.1] * 5, np.arange(1.0, 6.0))
-    zero = {k: 0.0 for k in ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")}
+    zero = {
+        k: 0.0 for k in ("onset", "r_phi", "f_r", "gamma", "f_c", "r_sigma")
+    }
     est = analyzer.estimate_best_tau(results, fom_weights=zero)
     assert np.isnan(est.best_tau)
 

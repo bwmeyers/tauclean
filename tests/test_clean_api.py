@@ -216,7 +216,9 @@ def test_clean_result_records_periodic_kernel_choice(periodic: bool) -> None:
     assert result.periodic_kernel is periodic
 
 
-def test_clean_rejects_unknown_component_scaling(thin_profile: np.ndarray) -> None:
+def test_clean_rejects_unknown_component_scaling(
+    thin_profile: np.ndarray,
+) -> None:
     with pytest.raises(ValueError, match="component_scaling"):
         clean(thin_profile, 20.0, period=500.0, component_scaling="nope")
 
@@ -240,7 +242,9 @@ def test_clean_component_scaling_sets_subtracted_peak(
     for comp in history.components[:5]:
         peak = float(np.max(comp.subtracted_response))
         expected = (
-            comp.component_amplitude if scaling == "gain" else result.init_off_rms
+            comp.component_amplitude
+            if scaling == "gain"
+            else result.init_off_rms
         )
         assert peak == pytest.approx(expected, rel=1e-6)
 
@@ -271,9 +275,16 @@ def test_clean_result_is_independent_of_component_tracking(
 
     assert plain.niter == tracked.niter > 1
     for name in ("profile", "cc", "recon"):
-        np.testing.assert_array_equal(getattr(plain, name), getattr(tracked, name))
+        np.testing.assert_array_equal(
+            getattr(plain, name), getattr(tracked, name)
+        )
     for name in (
-        "off_rms", "off_mean", "on_rms", "on_mean", "total_mean", "total_rms",
+        "off_rms",
+        "off_mean",
+        "on_rms",
+        "on_mean",
+        "total_mean",
+        "total_rms",
     ):
         assert getattr(plain, name) == getattr(tracked, name)
     assert plain.figures_of_merit == tracked.figures_of_merit
@@ -288,7 +299,9 @@ def test_clean_accepts_spline_onpulse_estimator(thin_profile) -> None:
     assert result.off_rms > 0
 
 
-def test_figures_of_merit_use_the_initial_off_pulse_noise(thin_profile) -> None:
+def test_figures_of_merit_use_the_initial_off_pulse_noise(
+    thin_profile,
+) -> None:
     from tauclean.fom import FigureOfMeritEvaluator
 
     # Over-subtracting trial: the residual's off-pulse rms moves away from the

@@ -43,7 +43,7 @@ def simulated_profile_factory() -> Callable[[str, float], np.ndarray]:
         nbins: int = SIMULATED_NBINS,
         period: float = SIMULATED_PERIOD_MS,
     ) -> np.ndarray:
-        # Reseed so the generated profile is independent of test execution order.
+        # Reseed so the profile is independent of test execution order.
         np.random.seed(12345)
         intrinsic = create_intrinsic_pulse(
             [nbins // 8], [nbins / 200], [1.0], nbins=nbins
@@ -133,4 +133,3 @@ def serial_pool(monkeypatch: pytest.MonkeyPatch) -> None:
             return None
 
     monkeypatch.setattr("tauclean.scripts.cli_tauclean.mp.Pool", Pool)
-

@@ -129,7 +129,9 @@ def test_cli_reports_the_snr_and_its_trust_level(
     with caplog.at_level("INFO", logger="tauclean.scripts.cli_tauclean"):
         execute_tauclean(_args(str(profile)))
 
-    lines = [r.getMessage() for r in caplog.records if "Peak S/N" in r.getMessage()]
+    lines = [
+        r.getMessage() for r in caplog.records if "Peak S/N" in r.getMessage()
+    ]
     assert len(lines) == 1
     assert "(reliable)" in lines[0]
 
@@ -222,7 +224,9 @@ def test_post_dt_option_is_parsed(monkeypatch) -> None:
     import tauclean.scripts.cli_tauclean as cli
 
     seen = {}
-    monkeypatch.setattr(cli, "execute_tauclean", lambda a: seen.update(vars(a)))
+    monkeypatch.setattr(
+        cli, "execute_tauclean", lambda a: seen.update(vars(a))
+    )
     monkeypatch.setattr(
         sys,
         "argv",
@@ -260,9 +264,7 @@ def test_search_minimum_is_raised_to_resolvable_tau(
     floor = min_search_tau(500.0, len(thin_profile))
 
     with caplog.at_level("WARNING", logger="tauclean.scripts.cli_tauclean"):
-        execute_tauclean(
-            _args(str(profile), tau=None, search=(0.1, 3.0, 0.5))
-        )
+        execute_tauclean(_args(str(profile), tau=None, search=(0.1, 3.0, 0.5)))
 
     assert min(taus) == pytest.approx(floor)
     assert "search minimum is raised" in caplog.text
@@ -276,9 +278,7 @@ def test_search_above_the_minimum_is_unchanged(
     taus = _spy_clean_taus(monkeypatch)
 
     with caplog.at_level("WARNING", logger="tauclean.scripts.cli_tauclean"):
-        execute_tauclean(
-            _args(str(profile), tau=None, search=(5.0, 7.0, 1.0))
-        )
+        execute_tauclean(_args(str(profile), tau=None, search=(5.0, 7.0, 1.0)))
 
     assert min(taus) == pytest.approx(5.0)
     assert "search minimum is raised" not in caplog.text
@@ -291,7 +291,9 @@ def test_search_entirely_below_resolvable_tau_is_rejected(
     np.savetxt(profile, thin_profile)
 
     with pytest.raises(SystemExit) as exc:
-        execute_tauclean(_args(str(profile), tau=None, search=(0.05, 0.5, 0.1)))
+        execute_tauclean(
+            _args(str(profile), tau=None, search=(0.05, 0.5, 0.1))
+        )
 
     assert exc.value.code == 1
 

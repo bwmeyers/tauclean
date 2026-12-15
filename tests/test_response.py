@@ -182,7 +182,7 @@ def test_width_exceeding_period_logs_stronger_warning(caplog) -> None:
     )
 
 
-def test_return_components_yields_one_labelled_component_per_nonzero_width() -> (
+def test_return_components_yields_labelled_component_per_nonzero_width() -> (
     None
 ):
     profile = _profile_with_peak()
@@ -301,9 +301,7 @@ def test_reconstruct_wraps_across_profile_edge() -> None:
     nbins = 256
     components = np.zeros(nbins)
     components[0] = 1.0
-    rest = get_restoring_function(
-        components, PERIOD_MS, 8 * PERIOD_MS / nbins
-    )
+    rest = get_restoring_function(components, PERIOD_MS, 8 * PERIOD_MS / nbins)
 
     reconstruction = reconstruct(components, rest)
 
@@ -405,14 +403,18 @@ def test_response_widths_feed_get_instrumental_response() -> None:
     from tauclean.response import response_widths
 
     widths = response_widths(
-        PERIOD_MS, 256, dm=10.0, freq=1.4, bw=0.256, nchan=1024,
-        native_dt_us=50.0, post_dt_us=20.0,
+        PERIOD_MS,
+        256,
+        dm=10.0,
+        freq=1.4,
+        bw=0.256,
+        nchan=1024,
+        native_dt_us=50.0,
+        post_dt_us=20.0,
     )
     profile = np.zeros(256)
 
-    response, width = get_instrumental_response(
-        profile, PERIOD_MS, **widths
-    )
+    response, width = get_instrumental_response(profile, PERIOD_MS, **widths)
 
     assert response.shape == profile.shape
     assert width > 0

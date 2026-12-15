@@ -29,9 +29,7 @@ def _simulate(
     seed: int = 1,
 ) -> tuple[np.ndarray, np.ndarray]:
     np.random.seed(seed)
-    intrinsic = create_intrinsic_pulse(
-        [position], [3.0], [1.0], nbins=NBINS
-    )
+    intrinsic = create_intrinsic_pulse([position], [3.0], [1.0], nbins=NBINS)
     _, _, observed = create_scattered_profile(
         intrinsic,
         tau=tau,
@@ -70,16 +68,14 @@ def test_tau_recovery_does_not_depend_on_pulse_position() -> None:
 
 def test_large_tau_pulse_near_edge_is_reconstructed_in_place() -> None:
     position = NBINS - 8
-    intrinsic, observed = _simulate(position, tau=150.0, snr=500.0, seed=3)
+    _, observed = _simulate(position, tau=150.0, snr=500.0, seed=3)
 
     result = clean(
         observed, 150.0, period=PERIOD_MS, pbftype="thin", iter_limit=800
     )
 
     assert np.all(np.isfinite(result.recon))
-    assert _circular_distance(
-        int(np.argmax(result.recon)), position
-    ) <= 12
+    assert _circular_distance(int(np.argmax(result.recon)), position) <= 12
     # Components are placed on both sides of the profile edge.
     placed = np.flatnonzero(result.cc)
     assert placed.min() < 50

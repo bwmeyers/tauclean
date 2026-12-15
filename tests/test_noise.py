@@ -91,7 +91,9 @@ def test_user_defined_estimator_multiple_ranges_wrap_and_overlap() -> None:
     ],
 )
 def test_user_defined_estimator_from_string_ranges(text, expected) -> None:
-    assert UserDefinedOnPulseNoiseEstimator.from_string(text).ranges == expected
+    assert (
+        UserDefinedOnPulseNoiseEstimator.from_string(text).ranges == expected
+    )
 
 
 @pytest.mark.parametrize("text", ["", " , ", "4", "1 2 3", "a b", "1 2,3"])
