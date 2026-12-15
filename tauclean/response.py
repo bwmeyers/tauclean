@@ -17,8 +17,8 @@ from .circular import center_to_origin, circ_convolve
 
 logger = logging.getLogger(__name__)
 
-# Order matches the r_dm_width/r_pb_width/r_av_width/r_pd_width arguments of
-# get_instrumental_response().
+#: Order matches the r_dm_width/r_pb_width/r_av_width/r_pd_width arguments of
+#: get_instrumental_response().
 _RESPONSE_ELEMENT_LABELS = (
     "DM smearing",
     "Profile bin width",
@@ -26,9 +26,10 @@ _RESPONSE_ELEMENT_LABELS = (
     "Post-detection filtering",
 )
 
-# Above this fraction of the pulse period, a boxcar element is wide enough
-# that its contribution is likely unphysical (a pulsar profile is periodic,
-# so smearing comparable to a full period doesn't have a clean interpretation).
+#: Above this fraction of the pulse period, a boxcar element is wide enough
+#: that its contribution is likely unphysical (a pulsar profile is periodic,
+#: so smearing comparable to a full period doesn't have a clean
+#: interpretation).
 _WIDTH_PERIOD_WARN_FRACTION = 0.5
 
 

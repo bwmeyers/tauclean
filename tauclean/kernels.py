@@ -12,9 +12,11 @@ from scipy.integrate import simpson as simps
 
 logger = logging.getLogger(__name__)
 
-# Number of scattering times of tail to include when wrapping a kernel around
-# the pulse period (exp(-14) ~ 1e-6), and a cap on the number of extra periods.
+#: Number of scattering times of tail to include when wrapping a kernel
+#: around the pulse period (exp(-14) ~ 1e-6).
 _TAIL_TAUS = 14.0
+
+#: A cap on the number of extra periods allowed to be folded/wrapped.
 _MAX_WRAPS = 500
 
 

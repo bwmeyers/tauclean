@@ -52,27 +52,28 @@ PULSE_CENTRE = NBINS // 4  # bin 128
 PULSE_WIDTH = 3.0  # std. dev. in bins
 SEED = 12345
 
-# Trial taus (ms) for the search: one log-spaced grid shared by every case, so
-# the search does not depend on the true tau (about 8% steps). It starts at the
-# smallest resolvable tau, which tauclean enforces for its own searches.
+#: Trial taus (ms) for the search: one log-spaced grid shared by every case,
+#: so the search does not depend on the true tau (about 8% steps). It starts
+#: at the smallest resolvable tau, which tauclean enforces for its own
+#: searches.
 SEARCH_TAUS_MS = np.geomspace(min_search_tau(PERIOD_MS, NBINS), 40.0, 61)
-# Matches the tauclean CLI default iteration limit.
+#: Matches the tauclean CLI default iteration limit.
 ITER_LIMIT = 100000
 
-# Noise / on-pulse estimation method passed to CLEAN: "auto" (quietest
-# sliding window) or "spline" (whiteness-optimised spline fit).
+#: Noise / on-pulse estimation method passed to CLEAN: "auto" (quietest
+#: sliding window) or "spline" (whiteness-optimised spline fit).
 NOISE_ESTIMATOR = "spline"
 
-# Where CLEAN components may be placed: None (anywhere), "onpulse",
-# "offpulse", "all", or "START-END[,START-END...]" bin ranges.
+#: Where CLEAN components may be placed: None (anywhere), "onpulse",
+#: "offpulse", "all", or "START-END[,START-END...]" bin ranges.
 COMPONENT_WINDOW = "onpulse"
 
-# Observing set-up, from which the instrumental response components (as in
-# get_instrumental_response) are derived rather than set by hand:
-#   r_dm: DM smearing across the lowest channel (zero if COHERENT),
-#   r_pb: folded profile bin width (period / nbins),
-#   r_av: backend sampling/averaging time before folding,
-#   r_pd: any additional post-detection averaging.
+#: Observing set-up, from which the instrumental response components (as in
+#: get_instrumental_response) are derived rather than set by hand:
+#:   r_dm: DM smearing across the lowest channel (zero if COHERENT),
+#:   r_pb: folded profile bin width (period / nbins),
+#:   r_av: backend sampling/averaging time before folding,
+#:   r_pd: any additional post-detection averaging.
 COHERENT = False  # True: coherently dedispersed, no intra-channel DM smearing
 DM = 20.0  # pc cm^-3 (not used if COHERENT)
 FREQ_GHZ = 154.24e-3

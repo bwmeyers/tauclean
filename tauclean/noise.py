@@ -14,8 +14,8 @@ from scipy.interpolate import BSpline, splrep
 
 from .circular import wrap_indices
 
-# Cached result of ``SplineWhitenessNoiseEstimator._estimate``: off-pulse
-# bins, on-pulse bins, spline fit, noise rms, baseline and fallback reason.
+#: Cached result of ``SplineWhitenessNoiseEstimator._estimate``: off-pulse
+#: bins, on-pulse bins, spline fit, noise rms, baseline and fallback reason.
 _EstimateResult = tuple[
     np.ndarray,
     np.ndarray,
