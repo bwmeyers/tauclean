@@ -283,3 +283,32 @@ def test_analyzer_warns_about_taus_below_resolvable_minimum(caplog) -> None:
     with caplog.at_level("WARNING"):
         analyzer._warn_unresolved_taus([result(1.0), result(2.0)])
     assert caplog.text == ""
+
+
+def test_estimate_best_tau_error_uses_local_step_on_a_log_grid() -> None:
+    analyzer = TauSearchAnalyzer()
+    taus = np.geomspace(1.0, 100.0, 41)
+    f_r = 0.1 * np.exp(1.2 * np.maximum(0.0, taus - 30.0))  # edge at tau=30
+    results = _fake_results(f_r, taus)
+
+    est = analyzer.estimate_best_tau(
+        results,
+        fom_weights={"onset": 1.0, "r_phi": 0.0},
+        fractional_error_floor=0.0,
+    )
+
+    i = np.searchsorted(taus, est.best_tau)
+    local_step = taus[i] - taus[i - 1]
+    assert est.uncertainty == pytest.approx(local_step)
+    # The first step of the grid is much smaller than the step near tau=30.
+    assert est.uncertainty > 5 * (taus[1] - taus[0])
+
+
+def test_estimate_best_tau_with_a_single_result_is_undefined() -> None:
+    analyzer = TauSearchAnalyzer()
+    results = _fake_results([0.1], [5.0])
+
+    est = analyzer.estimate_best_tau(results)
+
+    assert np.isnan(est.best_tau)
+    assert np.isnan(est.uncertainty)
