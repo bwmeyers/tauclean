@@ -11,6 +11,7 @@ from tauclean.fom import (
     FigureOfMeritEvaluator,
     FigureOfMeritSet,
     TauSearchAnalyzer,
+    find_fom_tau_peaks,
 )
 
 
@@ -312,3 +313,44 @@ def test_estimate_best_tau_with_a_single_result_is_undefined() -> None:
 
     assert np.isnan(est.best_tau)
     assert np.isnan(est.uncertainty)
+
+
+def _declining_plateau(taus: np.ndarray) -> np.ndarray:
+    """Return a plateau at 1 that falls smoothly around tau = 4 ms."""
+    return 1.0 - 0.8 / (1.0 + np.exp(-(np.log(taus / 6.0)) / 0.25))
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        np.geomspace(0.5, 40.0, 61),
+        np.geomspace(0.5, 40.0, 241),
+        np.linspace(0.5, 40.0, 150),
+    ],
+    ids=["log61", "log241", "linear150"],
+)
+def test_peak_search_does_not_depend_on_the_grid(grid):
+    """The same curve gives the same estimate however it is sampled."""
+    reference = np.geomspace(0.5, 40.0, 241)
+    expected = find_fom_tau_peaks(
+        reference, _declining_plateau(reference), alt_operation=np.argmax
+    ).tau_estimate
+    got = find_fom_tau_peaks(
+        grid, _declining_plateau(grid), alt_operation=np.argmax
+    )
+    assert got.tau_estimate == pytest.approx(expected, rel=0.06)
+    assert got.norm_derivative.shape == grid.shape
+    assert np.all(got.peak_indices < grid.size)
+
+
+def test_peak_search_window_is_set_in_ln_tau():
+    """An explicit smoothing window means the same on any grid density."""
+    estimates = []
+    for npts in (61, 241):
+        taus = np.geomspace(0.5, 40.0, npts)
+        estimates.append(
+            find_fom_tau_peaks(
+                taus, _declining_plateau(taus), smoothing_window=0.6
+            ).tau_estimate
+        )
+    assert estimates[0] == pytest.approx(estimates[1], rel=0.03)

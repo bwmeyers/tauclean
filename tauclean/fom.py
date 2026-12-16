@@ -127,12 +127,40 @@ class FomPeakSearchResult:
     used_heuristic: bool
 
 
+#: Default width, in ln(tau), of the Savitzky-Golay window used to smooth the
+#: FOM series before taking its 3rd derivative. A window of 0.4 spans a 49%
+#: change in tau. Set in ln(tau) rather than in samples so that the peak
+#: search does not depend on how densely the trial taus are sampled.
+DEFAULT_SMOOTHING_LN_TAU = 0.4
+
+#: Minimum number of points of the uniform ln(tau) grid onto which a FOM
+#: series is resampled for the derivative (more are used for longer series).
+MIN_RESAMPLED_POINTS = 241
+
+
+def _peak_search_grid(
+    taus: NDArray[np.float64], values: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Resample a FOM series onto a uniform grid in ln(tau).
+
+    :param taus: trial taus (ms), in increasing order.
+    :param values: FOM value at each trial tau.
+    :return: the coordinate of the original grid (ln tau, or tau itself if
+        any trial tau is not positive), the uniform coordinate grid and the
+        series interpolated onto it.
+    """
+    coord = np.log(taus) if np.all(taus > 0) else np.asarray(taus, float)
+    npts = max(len(values), MIN_RESAMPLED_POINTS)
+    uniform = np.linspace(coord[0], coord[-1], npts)
+    return coord, uniform, np.interp(uniform, coord, values)
+
+
 def find_fom_tau_peaks(
     taus: NDArray[np.float64],
     values: NDArray[np.float64],
     *,
     alt_operation: Callable[[NDArray[np.float64]], int] | None = None,
-    smoothing_window_size: int | None = None,
+    smoothing_window: float | None = None,
     prominence_bounds: tuple[float | None, float | None] = (0.2, None),
     height_bounds: tuple[float | None, float | None] = (0.05, None),
     polyorder: int = 3,
@@ -148,14 +176,20 @@ def find_fom_tau_peaks(
     :func:`~tauclean.plotting.plot_figures_of_merit` call this function so
     their results stay consistent.
 
+    The series is first resampled onto a uniform grid in ln(tau), then
+    smoothed and differentiated with a Savitzky-Golay filter whose window is
+    ``smoothing_window`` wide in ln(tau). The result therefore does not
+    depend on the number or spacing of the trial taus.
+
     :param taus: trial taus (ms), in increasing order.
     :param values: FOM value at each trial tau.
     :param alt_operation: heuristic fallback, e.g. :func:`numpy.argmin`,
         returning the index of the chosen tau in ``values``; used when no
         derivative peak is found. ``None`` disables the fallback.
-    :param smoothing_window_size: Savitzky-Golay window length (samples).
-        ``None`` uses one eighth of the series length. It is forced to an odd
-        value, larger than ``polyorder`` and no larger than the series.
+    :param smoothing_window: width of the Savitzky-Golay window, in ln(tau).
+        ``None`` uses :data:`DEFAULT_SMOOTHING_LN_TAU`. The window is forced
+        to an odd number of samples, larger than ``polyorder`` and no larger
+        than the resampled series.
     :param prominence_bounds: ``(min, max)`` prominence of the normalised
         derivative peaks, as for :func:`scipy.signal.find_peaks`.
     :param height_bounds: ``(min, max)`` height of the normalised derivative
@@ -166,21 +200,14 @@ def find_fom_tau_peaks(
     :param name: FOM name, used in log messages.
     :return: the peak search outcome. With one peak the estimate is its tau;
         with several, the tau of the first. With none, or too few points,
-        the estimate comes from ``alt_operation`` (or is ``None``).
+        the estimate comes from ``alt_operation`` (or is ``None``). The
+        returned ``peak_indices`` are the trial taus nearest the peaks and
+        ``norm_derivative`` is the derivative interpolated back onto
+        ``taus``; the estimate itself is the peak on the finer grid.
     """
     log = logger or logging.getLogger(__name__)
 
-    current_window = smoothing_window_size
-    if current_window is None:
-        current_window = len(values) // 8
-        if current_window <= polyorder:
-            current_window = polyorder + 1
-
-    max_window = values.size
-    if max_window % 2 == 0:
-        max_window -= 1
-
-    if max_window <= polyorder:
+    if values.size <= polyorder:
         log.warning(
             "Too few FOM points (%d) for derivative-based peak finding for "
             "%s; falling back to heuristic selection.",
@@ -194,64 +221,55 @@ def find_fom_tau_peaks(
             tau_estimate, np.array([], dtype=int), None, False, True
         )
 
-    current_window = min(current_window, max_window)
-    if current_window % 2 == 0:
-        current_window -= 1
-    if current_window <= polyorder:
-        current_window = polyorder + 2
-    if current_window > values.size:
-        log.error(
-            "Smoothing window size (%d) is greater than the number of FOM "
-            "values (%d)!",
-            current_window,
-            values.size,
-        )
-        current_window = max_window
+    coord, uniform, resampled = _peak_search_grid(taus, values)
+    width = (
+        DEFAULT_SMOOTHING_LN_TAU
+        if smoothing_window is None
+        else smoothing_window
+    )
+    window = round(width / (uniform[1] - uniform[0]))
+    window = min(max(window, polyorder + 2), uniform.size)
+    if window % 2 == 0:
+        window -= 1
 
     deriv = np.array(
         savgol_filter(
-            values,
-            window_length=current_window,
+            resampled,
+            window_length=window,
             polyorder=polyorder,
             deriv=deriv_order,
         )
     )
     deriv_abs_max = np.abs(deriv).max()
     norm_deriv = (
-        deriv / deriv_abs_max if deriv_abs_max > 0 else np.zeros_like(deriv)
+        np.abs(deriv) / deriv_abs_max
+        if deriv_abs_max > 0
+        else np.zeros_like(deriv)
     )
+    on_grid = np.interp(coord, uniform, norm_deriv)
 
-    pidx, _ = find_peaks(
-        np.abs(norm_deriv),
-        prominence=prominence_bounds,
-        height=height_bounds,
+    peaks, _ = find_peaks(
+        norm_deriv, prominence=prominence_bounds, height=height_bounds
     )
+    peak_coord = uniform[peaks]
+    peak_taus = np.exp(peak_coord) if np.all(taus > 0) else peak_coord
+    nearest = np.unique(
+        np.abs(coord[None, :] - peak_coord[:, None]).argmin(axis=1)
+    ).astype(np.intp)
 
-    if len(pidx) == 1:
+    if len(peaks) == 1:
         return FomPeakSearchResult(
-            float(np.squeeze(taus[pidx])),
-            pidx,
-            np.abs(norm_deriv),
-            False,
-            False,
+            float(peak_taus[0]), nearest, on_grid, False, False
         )
-    elif len(pidx) > 1:
+    elif len(peaks) > 1:
         log.warning(
             "Multiple peaks in the FOM (%s) derivative. "
             "Using first prominent peak.",
             name,
         )
         return FomPeakSearchResult(
-            float(np.squeeze(taus[pidx[0]])),
-            pidx,
-            np.abs(norm_deriv),
-            True,
-            False,
+            float(peak_taus[0]), nearest, on_grid, True, False
         )
-        # return FomPeakSearchResult(
-        #     float(np.mean(taus[pidx[:2]])), pidx, np.abs(norm_deriv),
-        #     True, False
-        # )
 
     log.warning("Unable to find peaks in the FOM (%s) derivative.", name)
     tau_estimate = None
@@ -261,7 +279,7 @@ def find_fom_tau_peaks(
         tau_estimate = float(np.squeeze(taus[alt_operation(values)]))
         used_heuristic = True
     return FomPeakSearchResult(
-        tau_estimate, pidx, np.abs(norm_deriv), False, used_heuristic
+        tau_estimate, nearest, on_grid, False, used_heuristic
     )
 
 
@@ -795,7 +813,7 @@ class TauSearchAnalyzer:
         results: Sequence[CleanResult],
         norm_fom_peak_height: float | None = None,
         norm_fom_peak_prominance: float | None = None,
-        smoothing_window_size: int | None = None,
+        smoothing_window: float | None = None,
         fom_weights: dict[str, float] | None = None,
         onset_k: float = ONSET_K,
         onset_method: str = "knee",
@@ -823,8 +841,8 @@ class TauSearchAnalyzer:
             normalised derivative peaks (``None`` for no bound).
         :param norm_fom_peak_prominance: upper bound on the prominence of
             the normalised derivative peaks (``None`` for no bound).
-        :param smoothing_window_size: Savitzky-Golay window length
-            (samples); see :func:`find_fom_tau_peaks`.
+        :param smoothing_window: Savitzky-Golay window width, in ln(tau);
+            see :func:`find_fom_tau_peaks`.
         :param fom_weights: per-FOM weights in [0, 1], overriding
             :data:`DEFAULT_FOM_WEIGHTS`; invalid values are set to 0 with a
             warning and unknown names are ignored with a warning.
@@ -876,7 +894,7 @@ class TauSearchAnalyzer:
                 taus,
                 series.values,
                 alt_operation=series.alt_operation,
-                smoothing_window_size=smoothing_window_size,
+                smoothing_window=smoothing_window,
                 prominence_bounds=(0.2, norm_fom_peak_prominance),
                 height_bounds=(0.05, norm_fom_peak_height),
                 logger=self.logger,

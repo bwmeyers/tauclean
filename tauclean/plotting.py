@@ -232,23 +232,15 @@ def plot_figures_of_merit(
 
         # Plot the current FOM's best tau as a vertical dashed line,
         # regardless of whether it was found via the derivative or alt_op
-        if (
-            result is not None
-            and result.peak_indices is not None
-            and len(result.peak_indices) > 0
-        ):
-            fom_tau_idx = result.peak_indices[
-                0
-            ]  # Use the first prominent peak
+        if result is not None and result.tau_estimate is not None:
+            fom_tau = result.tau_estimate  # first prominent peak
         elif fom["alt_operation"] is not None:
-            fom_tau_idx = fom["alt_operation"](fom["values"])
+            fom_tau = taus[fom["alt_operation"](fom["values"])]
         else:
-            fom_tau_idx = np.argmin(
-                fom["values"]
-            )  # Default to min if no method
+            fom_tau = taus[np.argmin(fom["values"])]  # default to the min
 
         ax.axvline(
-            taus[fom_tau_idx],
+            fom_tau,
             color="C1",
             ls=":",
             label="this FOM's best tau",
