@@ -176,14 +176,28 @@ def plot_figures_of_merit(
 
     min_tau_step = min(np.diff(taus))
 
-    fig, axs = plt.subplots(ncols=3, nrows=2, sharex="all", figsize=(24, 6))
-    for fom, ax in zip(foms, axs.flatten()):
+    # f_r is the primary figure of merit and the busiest panel, so it gets
+    # a 2x2 block of a 3x3 grid; the other figures of merit are smaller.
+    fig = plt.figure(figsize=(20, 12))
+    grid = fig.add_gridspec(3, 3, hspace=0.4, wspace=0.4)
+    axs = [fig.add_subplot(grid[0:2, 0:2])]
+    for slot in (
+        grid[0, 2],
+        grid[1, 2],
+        grid[2, 0],
+        grid[2, 1],
+        grid[2, 2],
+    ):
+        axs.append(fig.add_subplot(slot, sharex=axs[0]))
+    twin_axes = []
+    for fom, ax in zip(foms, axs):
         result = None
         ax.plot(taus, fom["values"], marker="o", color="C0", label="FOM")
         ax.set_ylabel(fom["label"], fontsize=20)
 
         if fom["use_jerk"]:
             tax = ax.twinx()
+            twin_axes.append(tax)
             result = find_fom_tau_peaks(
                 taus,
                 fom["values"],
@@ -292,35 +306,37 @@ def plot_figures_of_merit(
             )
             ax.set_ylim(ylims)
 
-    for ax in axs.flatten()[3:]:
+    axs[0].set_xlim(min(taus) - min_tau_step, max(taus) + min_tau_step)
+    for ax in (axs[0], axs[2], *axs[3:]):
         ax.set_xlabel(r"$\tau\ {\rm (ms)}$", fontsize=20)
-        ax.set_xlim(min(taus) - min_tau_step, max(taus) + min_tau_step)
+    axs[1].tick_params(labelbottom=False)
     title = "Figures of Merit summary"
     if best_tau is not None and best_tau_err is not None:
         title += f" :: best fit tau = ${best_tau:g} \\pm {best_tau_err:g}$ ms"
     snr_text, snr_color = _snr_text_and_color(
         getattr(results[0], "snr", None) if results else None
     )
+    fig.suptitle(title, fontsize=16)
     if snr_text is not None:
-        title += "\n"
-    axs.flatten()[1].set_title(
-        title, fontsize=16, pad=10 if snr_text is None else 26
-    )
-    if snr_text is not None:
-        axs.flatten()[1].text(
-            0.5,
-            1.02,
-            snr_text,
-            transform=axs.flatten()[1].transAxes,
-            ha="center",
-            va="bottom",
-            fontsize=13,
-            color=snr_color,
-            fontweight="bold",
+        axs[0].set_title(
+            snr_text, fontsize=13, color=snr_color, fontweight="bold"
         )
-    axs.flatten()[0].legend()
 
-    plt.subplots_adjust(hspace=0.05, wspace=0.4)
+    # One shared legend below the panels, rather than inside any of them.
+    entries: dict[str, object] = {}
+    for ax in (*axs, *twin_axes):
+        for handle, label in zip(*ax.get_legend_handles_labels()):
+            entries.setdefault(label, handle)
+    fig.legend(
+        list(entries.values()),
+        list(entries),
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.0),
+        ncol=4,
+        frameon=False,
+        fontsize=12,
+    )
+
     plt.savefig(_output_path(output_dir, filename), bbox_inches="tight")
     plt.close(fig)
 
