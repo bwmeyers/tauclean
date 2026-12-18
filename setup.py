@@ -1,3 +1,5 @@
+"""Setuptools shim; the build is configured in ``pyproject.toml``."""
+
 import setuptools
 
 setuptools.setup()
